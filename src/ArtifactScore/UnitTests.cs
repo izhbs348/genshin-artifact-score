@@ -1,0 +1,549 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using ArtifactScore.Core;
+
+namespace ArtifactScore;
+
+/// <summary>Fast, OCR-independent checks for parser, scoring, layout, renderer and settings.</summary>
+internal static class UnitTests
+{
+    private static int _passed;
+    private static int _failed;
+    private static readonly List<string> Failures = new();
+
+    public static (int passed, int failed, List<string> failures) RunAll(bool verbose)
+    {
+        _passed = 0;
+        _failed = 0;
+        Failures.Clear();
+
+        TestNormalizationAndAllStatTypes();
+        TestFrameValidation();
+        TestDefaultScoring();
+        TestCustomAndFlatWeights();
+        TestBreakdownRows();
+        TestLayoutSafety();
+        TestCharacterParserAndLayout();
+        TestOverlayStabilizer();
+        TestRowRecoveryGeometry();
+        TestRendererSizes();
+        TestSettingsPersistence();
+
+        Console.WriteLine($"单元测试：{_passed} 通过 / {_failed} 失败");
+        return (_passed, _failed, Failures.ToList());
+    }
+
+    private static void Check(string name, bool condition, string? detail = null)
+    {
+        if (condition)
+        {
+            _passed++;
+            Console.WriteLine($"PASS [unit] {name}");
+        }
+        else
+        {
+            _failed++;
+            string message = name + (detail != null ? " — " + detail : "");
+            Failures.Add(message);
+            Console.WriteLine($"FAIL [unit] {message}");
+        }
+    }
+
+    private static OcrTextLine Line(string text, float y = 0) => new()
+    {
+        Text = text,
+        Bounds = new RectangleF(10, y, 240, 24),
+    };
+
+    private static void TestNormalizationAndAllStatTypes()
+    {
+        var cases = new (string raw, string label, StatKey key, double value, bool pct)[]
+        {
+            ("· 暴 击 伤 害 + 13 · 2 ％", "暴击伤害", StatKey.CritDamage, 13.2, true),
+            ("。 元 素 充 能 效 率 + 6 ． 5 ％", "元素充能效率", StatKey.EnergyRecharge, 6.5, true),
+            ("． 暴 击 率 + 12 ， 8 ％", "暴击率", StatKey.CritRate, 12.8, true),
+            ("· 生 命 值 十 4 · 7 ％", "生命值", StatKey.HpPercent, 4.7, true),
+            ("· 攻 击 力 + 19", "攻击力", StatKey.AtkFlat, 19, false),
+            ("· 攻 击 力 + 19.2 ％", "攻击力", StatKey.AtkPercent, 19.2, true),
+            ("· 生 命 值 + 239", "生命值", StatKey.HpFlat, 239, false),
+            ("· 防 御 力 + 23", "防御力", StatKey.DefFlat, 23, false),
+            ("· 防 御 力 + 5.8 ％", "防御力", StatKey.DefPercent, 5.8, true),
+            ("· 元 素 精 通 + 21", "元素精通", StatKey.ElementalMastery, 21, false),
+            ("· 生 命 值 + 4.7", "生命值", StatKey.HpPercent, 4.7, false),
+            ("元 素 充 能 效 率 中 6.5%", "元素充能效率", StatKey.EnergyRecharge, 6.5, true),
+        };
+        bool ok = true;
+        string detail = "";
+        foreach (var c in cases)
+        {
+            var parsed = SubstatTextParser.ParseLine(c.raw);
+            var key = parsed.Label == null || parsed.Value == null
+                ? null
+                : SubstatTextParser.ResolveStatKey(parsed.Label, parsed.Value.Value, parsed.HasPercent);
+            if (parsed.Label != c.label || key != c.key || parsed.Value == null || Math.Abs(parsed.Value.Value - c.value) > 1e-6)
+            {
+                ok = false;
+                detail += $"[{c.raw} -> {parsed.Label ?? "null"}/{key?.ToString() ?? "null"}/{parsed.Value?.ToString() ?? "null"}] ";
+            }
+        }
+        Check("归一化 + 10 种词条类型映射", ok, detail);
+    }
+
+    private static void TestFrameValidation()
+    {
+        var good = SubstatFrameParser.Parse(new[]
+        {
+            Line("· 暴 击 伤 害 + 13 · 2 ％", 0),
+            Line("· 元 素 充 能 效 率 + 6 · 5 ％", 30),
+            Line("· 暴 击 率 + 12 · 8 ％", 60),
+            Line("· 生 命 值 十 4 · 7 ％", 90),
+        });
+        Check("标准四词条解析", good.Valid && good.Stats.Count == 4 && Math.Abs(good.Stats[0].Value - 13.2) < 1e-6 && good.Stats[2].Key == StatKey.CritRate,
+            good.Error);
+
+        var three = SubstatFrameParser.Parse(new[]
+        {
+            Line("· 暴 击 伤 害 + 13.2 ％", 0),
+            Line("· 暴 击 率 + 12.8 ％", 30),
+            Line("· 生 命 值 + 4.7 ％", 60),
+        });
+        Check("三词条圣遗物同样有效", three.Valid && three.Stats.Count == 3, three.Error);
+
+        var fuzzy = SubstatFrameParser.Parse(new[]
+        {
+            Line("· 暴 击 伤 軎 + 13.2 ％", 0),
+            Line("· 元 素 充 能 效 率 + 6.5 ％", 30),
+            Line("· 暴 击 率 + 12.8 ％", 60),
+            Line("· 生 命 值 + 4.7 ％", 90),
+        });
+        Check("标签错字会被拒绝（等待重试）", !fuzzy.Valid && fuzzy.Error.Contains("置信度"), fuzzy.Error);
+
+        var malformed = SubstatFrameParser.Parse(new[]
+        {
+            Line("· 暴 击 伤 害 + 1&2 ％", 0),
+            Line("· 暴 击 率 + 12.8 ％", 30),
+            Line("· 生 命 值 + 4.7 ％", 60),
+        });
+        Check("损坏数值/越界值会被拒绝", !malformed.Valid, malformed.Error);
+
+        var outlier = SubstatFrameParser.Parse(new[]
+        {
+            Line("· 暴 击 伤 害 + 132 ％", 0),
+            Line("· 暴 击 率 + 12.8 ％", 30),
+        });
+        Check("小数点丢失的 132% 不会被当作有效暴伤", !outlier.Valid, outlier.Error);
+
+        var duplicate = SubstatFrameParser.Parse(new[]
+        {
+            Line("· 暴 击 率 + 12.8 ％", 0),
+            Line("· 暴 击 率 + 3.9 ％", 30),
+        });
+        Check("重复词条会被拒绝", !duplicate.Valid, duplicate.Error);
+    }
+
+    private static void TestDefaultScoring()
+    {
+        var stats = SampleArtifact.ReferenceStats();
+        var score = Scoring.Compute(stats, ScoringDefaults.Weights);
+        Check("默认双暴评分 = 38.8", Math.Abs(score.RoundedTotal - 38.8) < 1e-9 && score.ScoreText == "38.8",
+            $"actual={score.ScoreText}");
+        Check("默认权重下非双暴词条不计分", !score.UsesNonCritWeights &&
+            score.Items.Where(i => i.Reading.Key is StatKey.EnergyRecharge or StatKey.HpPercent).All(i => i.Points == 0));
+    }
+
+    private static void TestCustomAndFlatWeights()
+    {
+        var custom = AppSettings.CreateDefault().WeightMap;
+        custom[StatKey.CritRate] = 3.0;
+        custom[StatKey.CritDamage] = 1.0;
+        custom[StatKey.EnergyRecharge] = 0.5;
+        custom[StatKey.HpPercent] = 1.0;
+        var score = Scoring.Compute(SampleArtifact.ReferenceStats(), custom);
+        // 12.8*3 + 13.2 + 6.5*0.5 + 4.7 = 59.55 -> 59.6
+        Check("自定义四项权重 = 59.6", Math.Abs(score.Total - 59.55) < 1e-6 && score.ScoreText == "59.6",
+            $"total={score.Total} text={score.ScoreText}");
+        Check("非双暴权重会被标记", score.UsesNonCritWeights);
+
+        var flatLines = new[]
+        {
+            Line("· 元 素 精 通 + 21", 0),
+            Line("· 攻 击 力 + 19", 30),
+            Line("· 生 命 值 + 239", 60),
+            Line("· 防 御 力 + 23", 90),
+        };
+        var parsed = SubstatFrameParser.Parse(flatLines);
+        var flatWeights = AppSettings.CreateDefault().WeightMap;
+        flatWeights[StatKey.ElementalMastery] = 0.1;
+        flatWeights[StatKey.AtkFlat] = 0.1;
+        flatWeights[StatKey.HpFlat] = 0.02;
+        flatWeights[StatKey.DefFlat] = 0.05;
+        var flatScore = Scoring.Compute(parsed.Stats, flatWeights);
+        // 2.1 + 1.9 + 4.78 + 1.15 = 9.93 -> 9.9
+        Check("数值词条（精通/攻击/生命/防御）可独立加权", parsed.Valid &&
+            parsed.Stats.Select(s => s.Key).SequenceEqual(new[] { StatKey.ElementalMastery, StatKey.AtkFlat, StatKey.HpFlat, StatKey.DefFlat }) &&
+            Math.Abs(flatScore.Total - 9.93) < 1e-6 && flatScore.ScoreText == "9.9",
+            $"total={flatScore.Total} err={parsed.Error}");
+
+        var percentLines = new[]
+        {
+            Line("· 攻 击 力 + 19.2 ％", 0),
+            Line("· 生 命 值 + 4.7 ％", 30),
+            Line("· 防 御 力 + 5.8 ％", 60),
+        };
+        var percentParsed = SubstatFrameParser.Parse(percentLines);
+        Check("攻击/生命/防御百分比与数值分属不同权重", percentParsed.Valid &&
+            percentParsed.Stats.Select(s => s.Key).SequenceEqual(new[] { StatKey.AtkPercent, StatKey.HpPercent, StatKey.DefPercent }),
+            percentParsed.Error);
+    }
+
+    private static void TestBreakdownRows()
+    {
+        var custom = AppSettings.CreateDefault().WeightMap;
+        custom[StatKey.CritRate] = 3.0;
+        custom[StatKey.EnergyRecharge] = 0.5;
+        custom[StatKey.HpPercent] = 1.0;
+        var score = Scoring.Compute(SampleArtifact.ReferenceStats(), custom);
+
+        var compact = OverlayVisual.FromScore(score, true, maxRows: 3);
+        Check("窄卡片明细压缩为 3 行", compact.Rows.Count == 3 && compact.Rows[2].FullLabel == "其余 2 项" &&
+            Math.Abs(compact.Rows[2].Points - 7.95) < 1e-6, $"rows={compact.Rows.Count}");
+        var wide = OverlayVisual.FromScore(score, true, maxRows: 4);
+        Check("宽卡片完整显示 4 项贡献", wide.Rows.Count == 4 && wide.Rows.All(r => !r.FullLabel.StartsWith("其余")) &&
+            Math.Abs(wide.Rows.Sum(r => r.Points) - 59.55) < 1e-6, $"rows={wide.Rows.Count}");
+        var hidden = OverlayVisual.FromScore(score, false);
+        Check("关闭明细后显示综合评分 caption", hidden.Rows.Count == 0 && hidden.Caption == "综合评分");
+        var defaultHidden = OverlayVisual.FromScore(Scoring.Compute(SampleArtifact.ReferenceStats(), ScoringDefaults.Weights), false);
+        Check("默认隐藏明细显示双暴评分 caption", defaultHidden.Caption == "双暴评分");
+        var zero = AppSettings.CreateDefault().WeightMap;
+        foreach (var key in zero.Keys.ToList()) zero[key] = 0;
+        var zeroVisual = OverlayVisual.FromScore(Scoring.Compute(SampleArtifact.ReferenceStats(), zero), true, 4);
+        Check("全部权重为 0 时给出明确提示", zeroVisual.Rows.Count == 0 && zeroVisual.Caption.Contains("未设置"));
+    }
+
+    private static void TestLayoutSafety()
+    {
+        var panels = new[]
+        {
+            new Rectangle(0, 0, 656, 902),       // 16:10 2560
+            new Rectangle(320, 260, 442, 608),   // 16:9 1080 fit
+            new Rectangle(320, 260, 295, 406),   // 16:9 720 fit
+            new Rectangle(0, 0, 887, 1218),      // 16:9 4K fit
+            new Rectangle(0, 0, 328, 451),       // 16:9 720 fill
+        };
+        bool ok = true;
+        string detail = "";
+        foreach (var p in panels)
+        {
+            float textRight = p.Left + 0.555f * p.Width;
+            var placement = OverlayLayout.Compute(p, textRight);
+            if (placement == null)
+            {
+                ok = false;
+                detail += $"[{p.Width}x{p.Height}:null] ";
+                continue;
+            }
+            var c = placement.Card;
+            bool safe = c.Left > textRight && c.Left >= p.Left + 0.64 * p.Width &&
+                        c.Right <= p.Right && c.Top >= p.Top + 0.09 * p.Height &&
+                        c.Bottom <= p.Top + 0.34 * p.Height && c.Width >= 80;
+            if (!safe)
+            {
+                ok = false;
+                detail += $"[{p.Width}x{p.Height}: {c}] ";
+            }
+        }
+        Check("不同纵横比下面板安全区布局不压字、不越界", ok, detail);
+    }
+
+    private static void TestRendererSizes()
+    {
+        var custom = AppSettings.CreateDefault().WeightMap;
+        custom[StatKey.CritRate] = 3.0;
+        custom[StatKey.EnergyRecharge] = 0.5;
+        custom[StatKey.HpPercent] = 1.0;
+        var score = Scoring.Compute(SampleArtifact.ReferenceStats(), custom);
+        var sizes = new (int w, int h)[]
+        {
+            (93, 95), (116, 119), (139, 142), (155, 158), (206, 211), (309, 317),
+        };
+        bool ok = true;
+        string detail = "";
+        foreach (var (w, h) in sizes)
+        {
+            try
+            {
+                int rows = OverlayVisual.MaxRowsForWidth(w);
+                var visual = OverlayVisual.FromScore(score, true, rows);
+                using var bmp = OverlayRenderer.Render(visual, w, h, Math.Max(3, (int)Math.Round(w * 0.032)));
+                var center = bmp.GetPixel(bmp.Width / 2, bmp.Height / 2);
+                if (bmp.Width < w || bmp.Height < h || center.A < 200) throw new Exception("尺寸或透明度异常");
+            }
+            catch (Exception ex)
+            {
+                ok = false;
+                detail += $"[{w}x{h}: {ex.Message}] ";
+            }
+        }
+        Check("渲染器在 720p → 4K 的卡片尺寸下均可正常绘制", ok, detail);
+    }
+
+    private static void TestCharacterParserAndLayout()
+    {
+        // OCR shape observed from the high-pass mask on the character screen.
+        var lines = new[]
+        {
+            Line("+ 20", 420),
+            Line("． 暴 击 伤 害 + 26 · 4 ％", 470),
+            Line("。 暴 击 率 十 8 · 9 ％", 515),
+            Line("生 命 值 + 239", 559),
+            Line("· 防 御 力 十 7 · 3 ％", 603),
+        };
+        var lineYs = new[] { 420f, 470f, 515f, 559f, 603f };
+        for (int i = 0; i < lines.Length; i++)
+            lines[i] = new OcrTextLine { Text = lines[i].Text, Bounds = new RectangleF(1965, lineYs[i], 300, 30) };
+        var parsed = CharacterFrameParser.Parse(lines);
+        Check("角色界面四词条白字蒙版解析", parsed.Valid && parsed.Stats.Count == 4 &&
+            parsed.Stats.Select(s => s.Key).SequenceEqual(new[] { StatKey.CritDamage, StatKey.CritRate, StatKey.HpFlat, StatKey.DefPercent }) &&
+            Math.Abs(parsed.Stats[1].Value - 8.9) < 1e-6 && Math.Abs(parsed.Stats[3].Value - 7.3) < 1e-6,
+            parsed.Error);
+        var charScore = Scoring.Compute(parsed.Stats, ScoringDefaults.Weights);
+        Check("角色界面参考圣遗物默认得分 = 44.2", charScore.ScoreText == "44.2", $"actual={charScore.ScoreText}");
+
+        var withProse = new[]
+        {
+            Line("+ 20", 420),
+            Line("· 暴 击 伤 害 + 26.4 ％", 470),
+            Line("· 暴 击 率 + 8.9 ％", 515),
+            Line("后 ， 暴 击 率 提 高 40 ％ ， 持 续 6 秒 。 该", 610),
+            Line("并 且 在 场 上 时 ， 造 成 的 伤 害 提 高 15 ％", 650),
+            Line("· 生 命 值 + 239", 560),
+            Line("· 防 御 力 + 7.3 ％", 604),
+            Line("黑 曜 秘 典 ： (1)", 700),
+        };
+        for (int i = 0; i < withProse.Length; i++)
+            withProse[i] = new OcrTextLine { Text = withProse[i].Text, Bounds = new RectangleF(1965, withProse[i].Bounds.Top, 500, 30) };
+        var proseParsed = CharacterFrameParser.Parse(withProse);
+        Check("角色界面套装说明不会被误认为词条", proseParsed.Valid && proseParsed.Stats.Count == 4 &&
+            proseParsed.Stats.Select(s => s.Key).SequenceEqual(new[]
+            {
+                StatKey.CritDamage, StatKey.CritRate, StatKey.HpFlat, StatKey.DefPercent,
+            }), proseParsed.Error);
+
+        var proseOnly = new[]
+        {
+            Line("后 ， 暴 击 率 提 高 40 ％ ， 持 续 6 秒 。 该", 610),
+            Line("攻 击 力 提 高 20 ％ ， 持 续 6 秒 。", 650),
+        };
+        Check("仅有说明文字时不会触发评分", !CharacterFrameParser.Parse(proseOnly).Valid);
+
+        var noisy = new[]
+        {
+            new OcrTextLine { Text = "+ 20", Bounds = new RectangleF(1965, 420, 80, 30) },
+            new OcrTextLine { Text = "· 暴 击 伤 害 + 26 · 4 ％ -", Bounds = new RectangleF(1965, 470, 300, 30) },
+            new OcrTextLine { Text = "拿 防 御 力 + 7 · 3 ％", Bounds = new RectangleF(1965, 515, 300, 30) },
+        };
+        var noisyParsed = CharacterFrameParser.Parse(noisy);
+        Check("角色界面尾随噪点/前导粘字可恢复", noisyParsed.Valid && noisyParsed.Stats.Count == 2 &&
+            noisyParsed.Stats[0].Key == StatKey.CritDamage && noisyParsed.Stats[1].Key == StatKey.DefPercent,
+            noisyParsed.Error);
+
+        var blockRef = new RectangleF(1965, 470, 300, 160);
+        var p = OverlayLayout.ComputeCharacter(2559, 1599, blockRef, 165f);
+        Check("角色界面评分卡位于词条右侧且不越界", p != null && p.Card.Left > blockRef.Right &&
+            p.Card.Right <= 2559 && p.Card.Top >= 0 && p.Card.Bottom <= 1599 &&
+            p.Window.Right <= 2559 && p.Window.Bottom <= 1599 && p.Card.Width == 206 && p.Card.Height == 211,
+            p == null ? "null" : $"{p.Card}");
+        bool responsive = true;
+        string responsiveDetail = "";
+        foreach (var (w, h) in new[] { (1280, 720), (1920, 1080), (1920, 1200), (3840, 2160) })
+        {
+            var block = new RectangleF(w * 0.77f, h * 0.29f, w * 0.115f, h * 0.10f);
+            var pl = OverlayLayout.ComputeCharacter(w, h, block, block.Height);
+            if (pl == null || pl.Card.Left <= block.Right || pl.Card.Right > w || pl.Card.Bottom > h || pl.Window.Right > w)
+            {
+                responsive = false;
+                responsiveDetail += $" [{w}x{h}: {pl?.Card}]";
+            }
+        }
+        Check("角色界面评分卡随分辨率保持右侧安全区", responsive, responsiveDetail);
+
+        // Text-scale based sizing: the 1080p fill UI scale (block ~124.6 px)
+        // yields the same 155×158 card as the inventory screen at the same UI scale.
+        var fillBlock = new RectangleF(1450, 300, 240, 125);
+        var fillPlacement = OverlayLayout.ComputeCharacter(1920, 1080, fillBlock, 124.6f);
+        Check("角色页按 OCR 文字尺度匹配详情页填充布局卡片尺寸（155×158）",
+            fillPlacement != null && fillPlacement.Card.Width == 155 && fillPlacement.Card.Height == 158,
+            fillPlacement == null ? "null" : $"{fillPlacement.Card}");
+
+        var estimated = CharacterGeometry.EstimateFourLineBlockHeight(new[]
+        {
+            new SubstatReading { Bounds = new RectangleF(0, 0, 200, 29) },
+            new SubstatReading { Bounds = new RectangleF(0, 45, 200, 30) },
+            new SubstatReading { Bounds = new RectangleF(0, 91, 200, 29) },
+            new SubstatReading { Bounds = new RectangleF(0, 136, 200, 29) },
+        });
+        Check("四行词条块尺度估计 = 165", Math.Abs(estimated - 165f) < 0.01f, $"estimated={estimated}");
+
+        // Fixed column anchor: a long 元素充能效率 row changes block.Right by
+        // ~80 px, but the card's left edge must stay identical.
+        var blockNoEr = new RectangleF(1965, 471, 250, 165);
+        var blockWithEr = new RectangleF(1965, 471, 331, 165);
+        var pNoEr = OverlayLayout.ComputeCharacter(2559, 1599, blockNoEr, 165f);
+        var pWithEr = OverlayLayout.ComputeCharacter(2559, 1599, blockWithEr, 165f);
+        Check("角色页卡片位置不随充能等最长词条变化（同一 X）",
+            pNoEr != null && pWithEr != null && pNoEr.Card.Left == pWithEr.Card.Left &&
+            pNoEr.Card.Width == 206 && pNoEr.Card.Left > blockWithEr.Right &&
+            pNoEr.Card.Left > blockNoEr.Right,
+            pNoEr == null || pWithEr == null ? "null" : $"noER={pNoEr.Card} withER={pWithEr.Card}");
+
+        var detectedSlot = CharacterFrameParser.DetectSlot(new[]
+        {
+            Line("角 斗 士 的 酣 醉", 100),
+            Line("· 空 之 杯", 150),
+        });
+        Check("角色页识别圣遗物部位（空之杯）", detectedSlot == "空之杯", $"slot={detectedSlot}");
+    }
+
+    private static OverlayModel StabilizerModel(int statCount, double critRate, Rectangle window, string slot = "")
+    {
+        var stats = new List<SubstatReading>
+        {
+            new() { Key = StatKey.CritRate, Label = "暴击率", Value = critRate, HasPercent = true, Bounds = new RectangleF(1965, 471, 200, 29) },
+            new() { Key = StatKey.CritDamage, Label = "暴击伤害", Value = 26.4, HasPercent = true, Bounds = new RectangleF(1965, 516, 200, 29) },
+            new() { Key = StatKey.HpFlat, Label = "生命值", Value = 239, HasPercent = false, Bounds = new RectangleF(1965, 562, 200, 29) },
+        };
+        if (statCount >= 4)
+            stats.Add(new SubstatReading { Key = StatKey.DefPercent, Label = "防御力", Value = 7.3, HasPercent = true, Bounds = new RectangleF(1965, 607, 200, 29) });
+        var score = Scoring.Compute(stats, ScoringDefaults.Weights);
+        var card = Rectangle.Inflate(window, -7, -7);
+        return new OverlayModel
+        {
+            Stats = stats,
+            Score = score,
+            Placement = new OverlayPlacement(card, window, 7),
+            PanelRect = new Rectangle(0, 0, 2559, 1599),
+            SubstatRoi = new Rectangle(1840, 112, 700, 624),
+            Mode = ArtifactScreenMode.Character,
+            ArtifactSlot = slot,
+        };
+    }
+
+    private static void TestOverlayStabilizer()
+    {
+        var settings = AppSettings.CreateDefault();
+        var window = new Rectangle(2304, 442, 220, 225);
+        var model = StabilizerModel(4, 8.9, window);
+        var jitter = StabilizerModel(4, 8.9, new Rectangle(window.X + 3, window.Y - 2, window.Width, window.Height));
+        var shifted = StabilizerModel(4, 8.9, new Rectangle(window.X + 36, window.Y + 44, window.Width, window.Height));
+        var changed = StabilizerModel(4, 9.4, window);
+        var dropped = StabilizerModel(3, 8.9, window);
+
+        var st = new OverlayStabilizer();
+        Check("稳定性：首帧不发出", !st.Observe(model, settings, out _));
+        Check("稳定性：连续2帧后发出", st.Observe(model, settings, out var first) && first != null);
+        Check("稳定性：1–5px OCR 抖动不重绘", !st.Observe(jitter, settings, out _));
+        Check("稳定性：单帧大位移被忽略", !st.Observe(shifted, settings, out _));
+        Check("稳定性：回到原位置仍保持原卡", !st.Observe(model, settings, out _));
+        Check("稳定性：大位移需连续2帧（第1帧）", !st.Observe(shifted, settings, out _));
+        Check("稳定性：大位移连续2帧后更新", st.Observe(shifted, settings, out var moved) && moved != null);
+        Check("稳定性：单帧缺行不改变评分/位置", !st.Observe(dropped, settings, out _));
+        Check("稳定性：缺行恢复后保持原卡", !st.Observe(shifted, settings, out _));
+        Check("稳定性：缺行需连续6帧（1/6）", !st.Observe(dropped, settings, out _));
+        Check("稳定性：缺行需连续6帧（2/6）", !st.Observe(dropped, settings, out _));
+        Check("稳定性：缺行需连续6帧（3/6）", !st.Observe(dropped, settings, out _));
+        Check("稳定性：缺行需连续6帧（4/6）", !st.Observe(dropped, settings, out _));
+        Check("稳定性：缺行需连续6帧（5/6）", !st.Observe(dropped, settings, out _));
+        Check("稳定性：缺行持续6帧才接受", st.Observe(dropped, settings, out var dropEmit) && dropEmit != null);
+        Check("稳定性：同部位换圣遗物需连续2帧（1/2）", !st.Observe(changed, settings, out _));
+        Check("稳定性：同部位换圣遗物连续2帧后更新", st.Observe(changed, settings, out var changedEmit) && changedEmit != null);
+        Check("稳定性：权重变化改变内容键", OverlayStabilizer.ContentKey(model, settings) !=
+            OverlayStabilizer.ContentKey(model, new AppSettings { Weights = new Dictionary<string, double>(settings.Weights) { ["CritRate"] = 3.0 }, ShowBreakdown = true }));
+
+        st.Reset();
+        Check("稳定性：Reset 后首帧不发出", !st.Observe(model, settings, out _));
+        Check("稳定性：Reset 后连续2帧重新发出", st.Observe(model, settings, out _));
+
+        // Slot change (生之花 → 死之羽) is definitive: a complete 4-row reading
+        // updates on the very first frame, a partial reading after 2 frames.
+        var stSlot = new OverlayStabilizer();
+        var flower = StabilizerModel(4, 8.9, window, "生之花");
+        var feather = StabilizerModel(4, 12.3, window, "死之羽");
+        var featherPartial = StabilizerModel(3, 12.3, window, "死之羽");
+        Check("稳定性：花→羽毛首帧前初始化（1/2）", !stSlot.Observe(flower, settings, out _));
+        Check("稳定性：花→羽毛首帧前初始化（2/2）", stSlot.Observe(flower, settings, out _));
+        Check("稳定性：换到不同部位且4行完整时首帧立即更新", stSlot.Observe(feather, settings, out var instant) &&
+            instant != null && instant.ArtifactSlot == "死之羽");
+        stSlot.Reset();
+        stSlot.Observe(flower, settings, out _);
+        stSlot.Observe(flower, settings, out _);
+        Check("稳定性：换部位但仅3行时需2帧（1/2）", !stSlot.Observe(featherPartial, settings, out _));
+        Check("稳定性：换部位但仅3行时需2帧（2/2）", stSlot.Observe(featherPartial, settings, out _));
+    }
+
+    private static void TestRowRecoveryGeometry()
+    {
+        var threeRows = new List<SubstatReading>
+        {
+            new() { Bounds = new RectangleF(1965, 516, 220, 30) },
+            new() { Bounds = new RectangleF(1965, 562, 200, 29) },
+            new() { Bounds = new RectangleF(1965, 607, 220, 29) },
+        };
+        var g = CharacterRowRecovery.AdjacentRowTops(threeRows);
+        Check("缺行恢复：由后三行推回第一行位置", Math.Abs(g.Above - 470.5f) < 0.6f && Math.Abs(g.Pitch - 45.5f) < 0.1f,
+            $"above={g.Above:0.0} pitch={g.Pitch:0.0}");
+
+        var firstThree = new List<SubstatReading>
+        {
+            new() { Bounds = new RectangleF(1965, 471, 220, 29) },
+            new() { Bounds = new RectangleF(1965, 516, 220, 30) },
+            new() { Bounds = new RectangleF(1965, 562, 200, 29) },
+        };
+        var g2 = CharacterRowRecovery.AdjacentRowTops(firstThree);
+        Check("缺行恢复：由前三行推出第四行位置", Math.Abs(g2.Below - 607.5f) < 0.7f && Math.Abs(g2.Pitch - 45.5f) < 0.3f,
+            $"below={g2.Below:0.0} pitch={g2.Pitch:0.0}");
+    }
+
+    private static void TestSettingsPersistence()
+    {
+        // Use the working directory: a published exe may be blocked from writing
+        // to %TEMP% by endpoint policy, while its own folder is writable.
+        string dir = Path.Combine(Environment.CurrentDirectory, ".selftest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = Path.Combine(dir, "settings.json");
+            var store = new SettingsStore(path);
+            var def = store.Current;
+            Check("新安装默认权重正确", Math.Abs(def.WeightMap[StatKey.CritRate] - 2.0) < 1e-9 &&
+                Math.Abs(def.WeightMap[StatKey.CritDamage] - 1.0) < 1e-9 &&
+                def.WeightMap[StatKey.HpPercent] == 0);
+
+            def.Weights["CritRate"] = 3.0;
+            def.Weights["HpPercent"] = 1.0;
+            def.Weights["EnergyRecharge"] = 0.5;
+            def.ShowBreakdown = false;
+            store.Save(def);
+            var reloaded = new SettingsStore(path).Current;
+            Check("权重与明细开关能持久化并重新读取", reloaded.WeightMap[StatKey.CritRate] == 3.0 &&
+                reloaded.WeightMap[StatKey.HpPercent] == 1.0 && !reloaded.ShowBreakdown);
+
+            var odd = AppSettings.CreateDefault();
+            odd.Weights["CritRate"] = -5;
+            odd.Weights["HpPercent"] = 1000;
+            odd.Weights.Remove("DefFlat");
+            store.Save(odd);
+            var clamped = new SettingsStore(path).Current;
+            Check("非法/缺失权重会被夹紧或补默认值", clamped.WeightMap[StatKey.CritRate] == 0 &&
+                clamped.WeightMap[StatKey.HpPercent] == 100 && clamped.WeightMap[StatKey.DefFlat] == 0);
+
+            File.WriteAllText(path, "{ this is not valid json");
+            var recovered = new SettingsStore(path).Current;
+            Check("设置文件损坏时自动回退默认权重", recovered.WeightMap[StatKey.CritRate] == 2.0 &&
+                recovered.WeightMap[StatKey.CritDamage] == 1.0);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+}

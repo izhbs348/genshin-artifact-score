@@ -1,0 +1,29 @@
+# Build output
+**/bin/
+**/obj/
+dist/
+.vs/
+*.user
+*.suo
+
+# Runtime settings/logs (never commit local user data)
+data/
+**/data/
+settings.json
+*.log
+screenshot-*.local.png
+
+# Local development / analysis artifacts
+analysis/
+*.zip
+
+# Secrets / environment
+.env
+*.token
+secrets/
+
+# OS / editor
+Thumbs.db
+.DS_Store
+.idea/
+.vscode/
