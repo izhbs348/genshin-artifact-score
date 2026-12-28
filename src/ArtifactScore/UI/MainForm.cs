@@ -24,6 +24,7 @@ public sealed class MainForm : Form
         Close,
         Pause,
         Settings,
+        Colors,
         Demo,
         NoticeAction,
     }
@@ -75,6 +76,7 @@ public sealed class MainForm : Form
     private bool _cleaningUp;
     private bool _exitRequested;
     private bool _settingsOpen;
+    private readonly AutoMinimizeGate _autoMinimizeGate = new();
     private EventWaitHandle? _activateEvent;
     private RegisteredWaitHandle? _activateWait;
     private float _scale = 1f;
@@ -260,10 +262,23 @@ public sealed class MainForm : Form
     {
         UI(() =>
         {
+            // Bug fix (v1.2.0): when Genshin is launched/switched to while the
+            // control panel is open, get the panel out of the way automatically.
+            // Only the not-foreground → game-foreground transition triggers.
+            bool autoMinimize = _autoMinimizeGate.Observe(status);
             _status = status;
             RefreshTrayTexts();
+            if (autoMinimize) TryAutoMinimizeOnGameForeground();
             Invalidate();
         });
+    }
+
+    private void TryAutoMinimizeOnGameForeground()
+    {
+        if (_previewMode || _cleaningUp || _settingsOpen || _dragging) return;
+        if (!Visible || WindowState == FormWindowState.Minimized) return;
+        AppLog.Info("原神进入前台，自动最小化控制面板");
+        MinimizeToTray(auto: true);
     }
 
     private void OnMonitorOverlay(OverlayModel? model)
@@ -324,7 +339,8 @@ public sealed class MainForm : Form
     {
         if (_overlay == null || _cleaningUp) return;
         var card = model.Placement.Card;
-        var visual = OverlayVisual.FromScore(model.Score, _settings.ShowBreakdown, OverlayVisual.MaxRowsForWidth(card.Width));
+        var visual = OverlayVisual.FromScore(model.Score, _settings.ShowBreakdown,
+            OverlayVisual.MaxRowsForWidth(card.Width), ScoreColorPalette.ResolveColor(model.Score.RoundedTotal, _settings));
         using var badge = OverlayRenderer.Render(visual, card.Width, card.Height, model.Placement.ShadowPad);
         _overlay.Update(badge, model.Placement.Window.Location);
         _overlayShown = true;
@@ -338,7 +354,8 @@ public sealed class MainForm : Form
         int cardH = Math.Max(90, (int)Math.Round(200f * _scale));
         var visual = _model == null
             ? OverlayVisual.PlaceholderVisual()
-            : OverlayVisual.FromScore(_model.Score, _settings.ShowBreakdown, OverlayVisual.MaxRowsForWidth(cardW));
+            : OverlayVisual.FromScore(_model.Score, _settings.ShowBreakdown, OverlayVisual.MaxRowsForWidth(cardW),
+                ScoreColorPalette.ResolveColor(_model.Score.RoundedTotal, _settings));
         _previewPad = Math.Max(3, (int)Math.Round(cardW * 0.032));
         _previewBadge = OverlayRenderer.Render(visual, cardW, cardH, _previewPad);
     }
@@ -409,6 +426,33 @@ public sealed class MainForm : Form
         {
             AppLog.Error("打开计分规则失败", ex);
             MessageBox.Show(this, "打开计分规则失败：" + ex.Message, AppPaths.DisplayName,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _settingsOpen = false;
+            if (!_cleaningUp && !IsDisposed)
+            {
+                Activate();
+                NativeMethods.SetForegroundWindow(Handle);
+                Invalidate();
+            }
+        }
+    }
+
+    private void OpenColorSettings()
+    {
+        if (_settingsOpen || _cleaningUp) return;
+        _settingsOpen = true;
+        try
+        {
+            using var dialog = new ScoreColorForm(_store, _model?.Stats);
+            dialog.ShowDialog(this);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("打开数字颜色设置失败", ex);
+            MessageBox.Show(this, "打开数字颜色设置失败：" + ex.Message, AppPaths.DisplayName,
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
@@ -520,12 +564,12 @@ public sealed class MainForm : Form
         }
     }
 
-    private void MinimizeToTray()
+    private void MinimizeToTray(bool auto = false)
     {
         if (_cleaningUp) return;
-        AppLog.Info("窗口最小化到托盘");
+        AppLog.Info(auto ? "控制面板已自动最小化到托盘" : "窗口最小化到托盘");
         Hide();
-        if (!_trayHintShown && _tray != null)
+        if (!auto && !_trayHintShown && _tray != null)
         {
             _trayHintShown = true;
             try
@@ -610,6 +654,7 @@ public sealed class MainForm : Form
         _trayPauseItem = CreateMenuItem("暂停监控", "Ctrl+Alt+P", TogglePaused);
         _trayOverlayItem = CreateMenuItem("隐藏评分悬浮层", "Ctrl+Alt+H", ToggleOverlayAllowed);
         var settings = CreateMenuItem("计分规则…", null, () => { ShowMain(); OpenSettings(); });
+        var colors = CreateMenuItem("数字颜色…", null, () => { ShowMain(); OpenColorSettings(); });
         var demo = CreateMenuItem("演示模式", null, LaunchDemo);
         var logs = CreateMenuItem("打开日志目录", null, OpenLogFolder);
         var exit = CreateMenuItem("退出", null, ExitApplication);
@@ -618,6 +663,7 @@ public sealed class MainForm : Form
         _trayMenu.Items.Add(_trayPauseItem);
         _trayMenu.Items.Add(_trayOverlayItem);
         _trayMenu.Items.Add(settings);
+        _trayMenu.Items.Add(colors);
         _trayMenu.Items.Add(demo);
         _trayMenu.Items.Add(new ToolStripSeparator());
         _trayMenu.Items.Add(logs);
@@ -942,7 +988,7 @@ public sealed class MainForm : Form
             UiTheme.DrawText(g, formula, F(12.2f, true), UiTheme.GoldBright,
                 ToPhysical(new RectangleF(300, 386, 288, 23)), StringAlignment.Far);
         }
-        UiTheme.DrawText(g, "点击「计分规则」调整全部 10 项词条的权重；填 0 即不计分。", F(10f), UiTheme.TextDim,
+        UiTheme.DrawText(g, "点击「计分规则」调整词条权重与数字颜色；填 0 即不计分。", F(10f), UiTheme.TextDim,
             ToPhysical(new RectangleF(272, 410, 316, 20)));
     }
 
@@ -950,7 +996,7 @@ public sealed class MainForm : Form
     {
         bool paused = IsPausedNow;
         // Primary button
-        var primary = ToPhysical(new RectangleF(28, 474, 216, 52));
+        var primary = ToPhysical(new RectangleF(28, 474, 176, 52));
         bool hp = _hover == HitId.Pause;
         bool pressed = _pressed == HitId.Pause;
         using (var fill = new LinearGradientBrush(primary,
@@ -997,8 +1043,9 @@ public sealed class MainForm : Form
                 new RectangleF(startX + iconW + gap, primary.Y, pTextW + 4, primary.Height), sf);
         }
 
-        DrawSecondaryButton(g, HitId.Settings, new RectangleF(256, 474, 170, 52), "计分规则", "sliders");
-        DrawSecondaryButton(g, HitId.Demo, new RectangleF(438, 474, 174, 52), "演示模式", "play");
+        DrawSecondaryButton(g, HitId.Settings, new RectangleF(214, 474, 144, 52), "计分规则", "sliders");
+        DrawSecondaryButton(g, HitId.Colors, new RectangleF(368, 474, 132, 52), "数字颜色", "palette");
+        DrawSecondaryButton(g, HitId.Demo, new RectangleF(510, 474, 102, 52), "演示模式", "play");
     }
 
     private void DrawSecondaryButton(Graphics g, HitId id, RectangleF logical, string text, string icon)
@@ -1028,6 +1075,23 @@ public sealed class MainForm : Form
                     float kx = startX + (i == 0 ? 4.5f : i == 1 ? 10f : 6.5f) * _scale;
                     g.FillEllipse(brush, kx - 2.1f * _scale, y - 2.1f * _scale, 4.2f * _scale, 4.2f * _scale);
                 }
+            }
+            else if (icon == "palette")
+            {
+                // Three dots: silver → gold → coral, a small cue for the score bands.
+                var dots = new[]
+                {
+                    (startX + 4.2f * _scale, Color.FromArgb(216, 226, 240)),
+                    (startX + 9.0f * _scale, Color.FromArgb(246, 200, 120)),
+                    (startX + 13.8f * _scale, Color.FromArgb(255, 107, 98)),
+                };
+                foreach (var (dx, dotColor) in dots)
+                {
+                    using var dotBrush = new SolidBrush(dotColor);
+                    g.FillEllipse(dotBrush, dx - 3f * _scale, cy - 3f * _scale, 6f * _scale, 6f * _scale);
+                }
+                using var ring = new Pen(color, Math.Max(1f, 1f * _scale));
+                g.DrawEllipse(ring, startX - 1.6f * _scale, cy - 7.4f * _scale, 19.2f * _scale, 14.8f * _scale);
             }
             else
             {
@@ -1157,9 +1221,10 @@ public sealed class MainForm : Form
         // Generous hit area around the drawn X (600..628): edge clicks must
         // always close, not silently do nothing.
         if (x >= 596 && x <= 640 && y >= 10 && y <= 54) return HitId.Close;
-        if (x >= 28 && x <= 244 && y >= 474 && y <= 526) return HitId.Pause;
-        if (x >= 256 && x <= 426 && y >= 474 && y <= 526) return HitId.Settings;
-        if (x >= 438 && x <= 612 && y >= 474 && y <= 526) return HitId.Demo;
+        if (x >= 28 && x <= 204 && y >= 474 && y <= 526) return HitId.Pause;
+        if (x >= 214 && x <= 358 && y >= 474 && y <= 526) return HitId.Settings;
+        if (x >= 368 && x <= 500 && y >= 474 && y <= 526) return HitId.Colors;
+        if (x >= 510 && x <= 612 && y >= 474 && y <= 526) return HitId.Demo;
         if (y < 68 && x < 560) return HitId.Header;
         if (x >= 440 && x <= 596 && y >= 554 && y <= 586 && !string.IsNullOrEmpty(GetNotice().Button))
             return HitId.NoticeAction;
@@ -1228,6 +1293,7 @@ public sealed class MainForm : Form
                     case HitId.Close: ExitApplication(); break;
                     case HitId.Pause: TogglePaused(); break;
                     case HitId.Settings: OpenSettings(); break;
+                    case HitId.Colors: OpenColorSettings(); break;
                     case HitId.Demo: LaunchDemo(); break;
                     case HitId.NoticeAction: InvokeNoticeAction(); break;
                 }

@@ -23,6 +23,7 @@ public sealed class SettingsForm : Form
         Header,
         Close,
         Reset,
+        Colors,
         Cancel,
         Save,
         Checkbox,
@@ -240,6 +241,27 @@ public sealed class SettingsForm : Form
         Invalidate();
     }
 
+    private void OpenColorDialog()
+    {
+        Dictionary<StatKey, double>? previewWeights = null;
+        var read = ReadWeights();
+        if (read.valid)
+        {
+            previewWeights = new Dictionary<StatKey, double>();
+            foreach (var def in StatCatalog.All)
+            {
+                string raw = _boxes[def.Key].Text.Trim().Replace('，', '.').Replace(',', '.');
+                if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double v))
+                    previewWeights[def.Key] = v;
+            }
+        }
+        using var dialog = new ScoreColorForm(_store, _sampleStats, previewWeights, _showBreakdown);
+        dialog.ShowDialog(this);
+        _error = "";
+        UpdatePreview();
+        Invalidate();
+    }
+
     private void UpdatePreview()
     {
         var weights = new Dictionary<StatKey, double>();
@@ -330,6 +352,7 @@ public sealed class SettingsForm : Form
         if (y >= LogicalH - 64 && y <= LogicalH - 20)
         {
             if (x >= 24 && x <= 156) return HitId.Reset;
+            if (x >= 172 && x <= 332) return HitId.Colors;
             if (x >= 392 && x <= 512) return HitId.Cancel;
             if (x >= 524 && x <= 656) return HitId.Save;
         }
@@ -376,6 +399,7 @@ public sealed class SettingsForm : Form
         }
         if (hit == HitId.Close) CancelDialog();
         else if (hit == HitId.Reset) ResetDefaults();
+        else if (hit == HitId.Colors) OpenColorDialog();
         else if (hit == HitId.Cancel) CancelDialog();
         else if (hit == HitId.Save) TrySave();
         else if (hit == HitId.Checkbox)
@@ -443,7 +467,7 @@ public sealed class SettingsForm : Form
         }
         UiTheme.DrawText(g, "计分规则", UiTheme.Font(20f * _scale, true), UiTheme.Text,
             ToPhysical(new RectangleF(68, 11, 360, 30)), vAlign: StringAlignment.Center);
-        UiTheme.DrawText(g, "每个词条独立权重 · 保存后立即生效", UiTheme.Font(10.8f * _scale), UiTheme.TextMuted,
+        UiTheme.DrawText(g, "每个词条独立权重 · 数字颜色与区间可调 · 保存后立即生效", UiTheme.Font(10.8f * _scale), UiTheme.TextMuted,
             ToPhysical(new RectangleF(69, 38, 400, 18)));
         DrawWindowClose(g);
 
@@ -475,7 +499,7 @@ public sealed class SettingsForm : Form
         }
         else
         {
-            UiTheme.DrawText(g, "权重仅保存在本机；点击「保存设置」后立即应用到悬浮窗与预览。",
+            UiTheme.DrawText(g, "权重与数字颜色均保存在本机；点击「保存设置」后立即应用到悬浮窗与预览。",
                 UiTheme.Font(10.5f * _scale), UiTheme.TextDim, ToPhysical(new RectangleF(24, 557, 632, 22)));
         }
 
@@ -571,6 +595,7 @@ public sealed class SettingsForm : Form
     private void DrawFooterButtons(Graphics g)
     {
         DrawFooterButton(g, HitId.Reset, new RectangleF(24, 590, 132, 44), "恢复默认", false);
+        DrawFooterButton(g, HitId.Colors, new RectangleF(172, 590, 160, 44), "数字颜色…", false);
         DrawFooterButton(g, HitId.Cancel, new RectangleF(392, 590, 120, 44), "取消", false);
         DrawFooterButton(g, HitId.Save, new RectangleF(524, 590, 132, 44), "保存设置", true);
     }

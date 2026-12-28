@@ -203,7 +203,8 @@ public sealed class DemoForm : Form
 
         var settings = _settingsProvider();
         var card = model.Placement.Card;
-        var visual = OverlayVisual.FromScore(model.Score, settings.ShowBreakdown, OverlayVisual.MaxRowsForWidth(card.Width));
+        var visual = OverlayVisual.FromScore(model.Score, settings.ShowBreakdown, OverlayVisual.MaxRowsForWidth(card.Width),
+            ScoreColorPalette.ResolveColor(model.Score.RoundedTotal, settings));
         using var badge = OverlayRenderer.Render(visual, card.Width, card.Height, model.Placement.ShadowPad);
         _overlay.Update(badge, model.Placement.Window.Location);
         AppLog.Info($"[demo] overlay updated: {model.Score.ScoreText} at {model.Placement.Window}, stats={model.Stats.Count}");

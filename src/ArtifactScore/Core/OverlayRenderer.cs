@@ -197,15 +197,23 @@ public static class OverlayRenderer
         var translated = TranslatePath(scorePath, baseX - scorePath.GetBounds().X, scoreY - scorePath.GetBounds().Y);
         scorePath.Dispose();
         scorePath = translated;
-        var scoreFillTop = visual.Placeholder ? Color.FromArgb(140, GoldTop) : GoldTop;
-        var scoreFillBottom = visual.Placeholder ? Color.FromArgb(140, GoldBottom) : GoldBottom;
+        // v1.2.0: the big number can use a configurable band colour. The chosen
+        // base colour is expanded into the same light→deep glossy gradient that
+        // the classic gold digits used; everything else on the card stays gold.
+        (Color chosenTop, Color chosenBottom) = visual.ScoreColor is Color chosen
+            ? ScoreColorPalette.BuildGradient(chosen)
+            : (GoldTop, GoldBottom);
+        var scoreFillTop = visual.Placeholder ? Color.FromArgb(140, chosenTop) : chosenTop;
+        var scoreFillBottom = visual.Placeholder ? Color.FromArgb(140, chosenBottom) : chosenBottom;
         using (var scoreBrush = new LinearGradientBrush(
                    new PointF(scorePath.GetBounds().Left, scorePath.GetBounds().Top),
                    new PointF(scorePath.GetBounds().Left, scorePath.GetBounds().Bottom),
                    scoreFillTop, scoreFillBottom))
         {
-            // A faint warm glow makes the number read well even at 720p.
-            using (var glow = new Pen(visual.Placeholder ? Color.FromArgb(0, 255, 220, 150) : Color.FromArgb(28, 255, 225, 160),
+            // A faint glow in the chosen hue makes the number read well even at 720p.
+            using (var glow = new Pen(visual.Placeholder
+                       ? Color.FromArgb(0, scoreFillTop)
+                       : Color.FromArgb(32, scoreFillTop),
                                       Math.Max(1f, usedScorePx * 0.017f)))
             {
                 g.DrawPath(glow, scorePath);

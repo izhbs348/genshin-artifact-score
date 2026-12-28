@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Drawing;
 
 namespace ArtifactScore.Core;
 
@@ -76,11 +77,13 @@ public sealed class OverlayVisual
     public IReadOnlyList<BreakdownRow> Rows { get; init; } = Array.Empty<BreakdownRow>();
     public string Caption { get; init; } = "";
     public bool Placeholder { get; init; }
+    /// <summary>Optional base colour for the big score digits; null keeps the classic gold gradient.</summary>
+    public Color? ScoreColor { get; init; }
 
     /// <summary>How many breakdown lines fit legibly in a card of this pixel width.</summary>
     public static int MaxRowsForWidth(int cardWidth) => cardWidth >= 180 ? 4 : cardWidth >= 115 ? 3 : 2;
 
-    public static OverlayVisual FromScore(ScoreResult score, bool showBreakdown, int maxRows = 3)
+    public static OverlayVisual FromScore(ScoreResult score, bool showBreakdown, int maxRows = 3, Color? scoreColor = null)
     {
         var rows = new List<BreakdownRow>();
         string caption = "";
@@ -117,7 +120,7 @@ public sealed class OverlayVisual
         {
             caption = score.UsesNonCritWeights ? "综合评分" : "双暴评分";
         }
-        return new OverlayVisual { ScoreText = score.ScoreText, Rows = rows, Caption = caption };
+        return new OverlayVisual { ScoreText = score.ScoreText, Rows = rows, Caption = caption, ScoreColor = scoreColor };
     }
 
     public static OverlayVisual PlaceholderVisual() => new()

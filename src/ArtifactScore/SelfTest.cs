@@ -130,7 +130,8 @@ public static class SelfTest
                                                     (c.Mode == ArtifactScreenMode.Character && characterPreviewOut != null)))
             {
                 var visual = OverlayVisual.FromScore(result.Score!, showBreakdown: true,
-                    maxRows: OverlayVisual.MaxRowsForWidth(result.Placement!.Card.Width));
+                    maxRows: OverlayVisual.MaxRowsForWidth(result.Placement!.Card.Width),
+                    scoreColor: ScoreColorPalette.ResolveColor(result.Score!.RoundedTotal, AppSettings.CreateDefault()));
                 using var preview = AnalysisPipeline.CompositePreview(image, result, visual);
                 string targetPreview = c.Mode == ArtifactScreenMode.Inventory ? previewOut! : characterPreviewOut!;
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(targetPreview))!);

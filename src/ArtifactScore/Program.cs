@@ -33,7 +33,7 @@ internal static class Program
             {
                 var store = new SettingsStore();
                 store.ResetToDefaults();
-                Console.WriteLine("计分权重已恢复默认：暴击率 2.0，暴击伤害 1.0，其余 0。");
+                Console.WriteLine("计分权重与数字颜色已恢复默认：暴击率 2.0，暴击伤害 1.0，其余 0；区间 0–40 银白 / 40–50 金 / 50–60 橙金 / 60+ 炽红。");
                 return 0;
             }
             if (args.Any(a => a == "--game-probe"))
@@ -308,6 +308,14 @@ internal static class Program
                 dialog.Close();
                 PumpMessages(150);
             }
+            using (var dialog = new ScoreColorForm(store, SampleArtifact.ReferenceStats()))
+            {
+                dialog.Show();
+                PumpMessages(900);
+                CaptureWindow(dialog, Path.Combine(outDir, "screenshot-colors.png"));
+                dialog.Close();
+                PumpMessages(150);
+            }
 
             // Second pass: every weight is non-zero, showing how all substat types
             // contribute. This store is temporary and never touches user settings.
@@ -336,6 +344,14 @@ internal static class Program
                 dialog.Show();
                 PumpMessages(900);
                 CaptureWindow(dialog, Path.Combine(outDir, "screenshot-settings-custom.png"));
+                dialog.Close();
+                PumpMessages(150);
+            }
+            using (var dialog = new ScoreColorForm(store, SampleArtifact.ReferenceStats()))
+            {
+                dialog.Show();
+                PumpMessages(900);
+                CaptureWindow(dialog, Path.Combine(outDir, "screenshot-colors-custom.png"));
                 dialog.Close();
                 PumpMessages(150);
             }
@@ -422,8 +438,16 @@ internal static class Program
                     ?? new List<SubstatReading>();
         var visual = result.Success
             ? OverlayVisual.FromScore(result.Score!, savedSettings.ShowBreakdown,
-                OverlayVisual.MaxRowsForWidth(result.Placement!.Card.Width))
+                OverlayVisual.MaxRowsForWidth(result.Placement!.Card.Width),
+                ScoreColorPalette.ResolveColor(result.Score!.RoundedTotal, savedSettings))
             : null;
+        Color scoreColor = result.Success
+            ? ScoreColorPalette.ResolveColor(result.Score!.RoundedTotal, savedSettings)
+            : ScoreColorPalette.DefaultGold;
+        int scoreColorTier = result.Success && savedSettings.ColorScoreByRange
+            ? ScoreColorPalette.FindTierIndex(result.Score!.RoundedTotal,
+                ScoreColorPalette.NormalizeTiers(savedSettings.ScoreColorTiers)) + 1
+            : 0;
 
         string? previewPath = GetArg(args, "--preview");
         if (previewPath != null && result.Success)
@@ -439,6 +463,8 @@ internal static class Program
             {
                 success = result.Success,
                 error = result.Error,
+                scoreColor = ScoreColorPalette.ToHex(scoreColor),
+                scoreColorTier,
                 image = imagePath,
                 width = image.Width,
                 height = image.Height,

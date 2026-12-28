@@ -6,12 +6,18 @@ namespace ArtifactScore.Core;
 
 public sealed class AppSettings
 {
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 2;
 
     /// <summary>Points per 1% for percentage stats and per 1 point for flat stats.</summary>
     public Dictionary<string, double> Weights { get; set; } = DefaultWeightDictionary();
 
     public bool ShowBreakdown { get; set; } = true;
+
+    /// <summary>Colour the big score number according to the bands below.</summary>
+    public bool ColorScoreByRange { get; set; } = true;
+
+    /// <summary>Four ordered bands: Min is inclusive; the last band is open-ended.</summary>
+    public List<ScoreColorTier> ScoreColorTiers { get; set; } = ScoreColorPalette.CreateDefaultTiers();
 
     [JsonIgnore]
     public Dictionary<StatKey, double> WeightMap
@@ -45,6 +51,9 @@ public sealed class AppSettings
             Version = Version,
             Weights = new Dictionary<string, double>(Weights, StringComparer.Ordinal),
             ShowBreakdown = ShowBreakdown,
+            ColorScoreByRange = ColorScoreByRange,
+            ScoreColorTiers = ScoreColorTiers?.Select(t => t?.Clone() ?? new ScoreColorTier()).ToList()
+                              ?? ScoreColorPalette.CreateDefaultTiers(),
         };
     }
 
@@ -60,7 +69,8 @@ public sealed class AppSettings
             normalized[pair.Key] = Math.Round(value, 3, MidpointRounding.AwayFromZero);
         }
         Weights = normalized;
-        if (Version < 1) Version = 1;
+        ScoreColorTiers = ScoreColorPalette.NormalizeTiers(ScoreColorTiers);
+        if (Version < 2) Version = 2;
     }
 
     public static AppSettings CreateDefault()

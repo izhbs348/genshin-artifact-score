@@ -27,6 +27,8 @@ internal static class UnitTests
         TestOverlayStabilizer();
         TestRowRecoveryGeometry();
         TestRendererSizes();
+        TestScoreColors();
+        TestAutoMinimizeGate();
         TestSettingsPersistence();
 
         Console.WriteLine($"单元测试：{_passed} 通过 / {_failed} 失败");
@@ -503,6 +505,116 @@ internal static class UnitTests
             $"below={g2.Below:0.0} pitch={g2.Pitch:0.0}");
     }
 
+    private static void TestScoreColors()
+    {
+        var defaults = AppSettings.CreateDefault();
+        Check("数字颜色：默认启用 4 档区间 (0/40/50/60)",
+            defaults.ColorScoreByRange && defaults.ScoreColorTiers.Count == 4 &&
+            defaults.ScoreColorTiers.Select(t => t.Min).SequenceEqual(new[] { 0.0, 40.0, 50.0, 60.0 }) &&
+            defaults.ScoreColorTiers.Select(t => t.Color).SequenceEqual(new[] { "#D8E2F0", "#F6C878", "#FF9A4F", "#FF6B62" }));
+
+        string Resolve(double score, bool enabled = true, IReadOnlyList<ScoreColorTier>? tiers = null) =>
+            ScoreColorPalette.ToHex(ScoreColorPalette.ResolveColor(score, enabled, tiers));
+
+        Check("数字颜色：0 / 39.9 → 银白，40.0 → 金，49.9 → 金",
+            Resolve(0) == "#D8E2F0" && Resolve(39.9) == "#D8E2F0" && Resolve(40.0) == "#F6C878" && Resolve(49.9) == "#F6C878");
+        Check("数字颜色：50.0 → 橙金，59.9 → 橙金，60.0 / 100 → 炽红",
+            Resolve(50.0) == "#FF9A4F" && Resolve(59.9) == "#FF9A4F" && Resolve(60.0) == "#FF6B62" && Resolve(100) == "#FF6B62");
+        Check("数字颜色：关闭区间变色时固定默认金色", Resolve(60, false) == "#F6C878" && Resolve(0, false) == "#F6C878");
+
+        var custom = new List<ScoreColorTier>
+        {
+            new() { Min = 0, Color = "#AABBCC" },
+            new() { Min = 30, Color = "#112233" },
+            new() { Min = 45, Color = "#445566" },
+            new() { Min = 70, Color = "#778899" },
+        };
+        Check("数字颜色：自定义区间与颜色生效",
+            Resolve(29.9, true, custom) == "#AABBCC" && Resolve(30, true, custom) == "#112233" &&
+            Resolve(44.9, true, custom) == "#112233" && Resolve(45, true, custom) == "#445566" &&
+            Resolve(69.9, true, custom) == "#445566" && Resolve(70, true, custom) == "#778899");
+
+        var repaired = ScoreColorPalette.NormalizeTiers(new[]
+        {
+            new ScoreColorTier { Min = 0, Color = "#AABBCC" },
+            new ScoreColorTier { Min = 50, Color = "not-a-color" },
+            new ScoreColorTier { Min = 40, Color = "#445566" },
+            new ScoreColorTier { Min = 60, Color = "#778899" },
+        });
+        Check("数字颜色：损坏/乱序区间回退默认下限并修复颜色",
+            repaired.Select(t => t.Min).SequenceEqual(new[] { 0.0, 40.0, 50.0, 60.0 }) &&
+            repaired[0].Color == "#AABBCC" && repaired[1].Color == "#F6C878" &&
+            repaired[2].Color == "#445566" && repaired[3].Color == "#778899");
+        Check("数字颜色：缺失区间补全为 4 档默认值",
+            ScoreColorPalette.NormalizeTiers(null).Select(t => t.Min).SequenceEqual(new[] { 0.0, 40.0, 50.0, 60.0 }) &&
+            ScoreColorPalette.NormalizeTiers(Array.Empty<ScoreColorTier>()).Count == 4);
+
+        Check("数字颜色：十六进制颜色解析（# 可省略）",
+            ScoreColorPalette.TryParseHex("f6c878", out Color parsedHex) && ScoreColorPalette.ToHex(parsedHex) == "#F6C878" &&
+            !ScoreColorPalette.TryParseHex("red", out _) && !ScoreColorPalette.TryParseHex("#12345", out _));
+
+        Check("数字颜色：区间文案", ScoreColorPalette.DescribeBand(0, new[] { 0.0, 40.0, 50.0, 60.0 }) == "0.0–39.9 分" &&
+            ScoreColorPalette.DescribeBand(3, new[] { 0.0, 40.0, 50.0, 60.0 }) == "60.0 分及以上" &&
+            ScoreColorPalette.DescribeBand(1, new[] { 0.0, 33.5, 50.0, 60.0 }) == "33.5–49.9 分");
+
+        var goldGrad = ScoreColorPalette.BuildGradient(Color.FromArgb(246, 200, 120));
+        bool topBrighter = goldGrad.Top.R + goldGrad.Top.G + goldGrad.Top.B > goldGrad.Bottom.R + goldGrad.Bottom.G + goldGrad.Bottom.B;
+        Check("数字颜色：基准色生成上亮下深渐变", topBrighter && goldGrad.Top != goldGrad.Bottom);
+
+        var score = Scoring.Compute(SampleArtifact.ReferenceStats(), ScoringDefaults.Weights);
+        var coloredVisual = OverlayVisual.FromScore(score, true, 4, Color.FromArgb(80, 170, 255));
+        Check("数字颜色：OverlayVisual 携带所选颜色",
+            coloredVisual.ScoreColor == Color.FromArgb(80, 170, 255) &&
+            OverlayVisual.FromScore(score, true, 4).ScoreColor == null);
+
+        // Render the same card once in classic gold and once in bright blue and
+        // look for saturated blue glyph pixels in the big-score band.
+        static int CountBrightBlue(Bitmap bmp)
+        {
+            int count = 0;
+            int y0 = (int)(bmp.Height * 0.14), y1 = (int)(bmp.Height * 0.62);
+            for (int y = y0; y < y1; y++)
+            for (int x = 0; x < bmp.Width; x++)
+            {
+                Color p = bmp.GetPixel(x, y);
+                if (p.B > 160 && p.B > p.R + 35 && p.B > p.G + 20) count++;
+            }
+            return count;
+        }
+        using var goldBmp = OverlayRenderer.Render(OverlayVisual.FromScore(score, true, 4), 206, 211, 7);
+        using var blueBmp = OverlayRenderer.Render(coloredVisual, 206, 211, 7);
+        int goldBlue = CountBrightBlue(goldBmp);
+        int blueBlue = CountBrightBlue(blueBmp);
+        Check("数字颜色：渲染器按所选颜色绘制大数字（不改变其他卡片样式）",
+            blueBlue > goldBlue + 300 && blueBlue > 500, $"goldBlue={goldBlue} blueBlue={blueBlue}");
+    }
+
+    private static void TestAutoMinimizeGate()
+    {
+        var gate = new AutoMinimizeGate();
+        Check("自动最小化：游戏未启动/最小化/不在前台不触发",
+            !gate.Observe(ScanState.WaitingForGame) && !gate.Observe(ScanState.GameMinimized) &&
+            !gate.Observe(ScanState.NotForeground));
+        Check("自动最小化：从未前台 → 游戏前台时触发一次",
+            gate.Observe(ScanState.SearchingPanel) && !gate.Observe(ScanState.Detected) &&
+            !gate.Observe(ScanState.SearchingPanel));
+        Check("自动最小化：切回桌面后再进入游戏会再次触发",
+            !gate.Observe(ScanState.NotForeground) && gate.Observe(ScanState.SearchingPanel));
+        Check("自动最小化：Paused/OcrMissing/Error 不改变边缘状态、不误触发",
+            !gate.Observe(ScanState.Paused) && !gate.Observe(ScanState.OcrMissing) && !gate.Observe(ScanState.Error) &&
+            gate.GameForeground && !gate.Observe(ScanState.Detected));
+        gate.Reset();
+        Check("自动最小化：Reset 后恢复可触发状态", !gate.GameForeground && gate.Observe(ScanState.SearchingPanel));
+        gate.Reset();
+        Check("自动最小化：演示模式状态忽略",
+            !gate.Observe(ScanState.Detected, demo: true) && !gate.GameForeground &&
+            gate.Observe(ScanState.SearchingPanel));
+        var statusGate = new AutoMinimizeGate();
+        Check("自动最小化：ScanStatus 重载正常工作",
+            statusGate.Observe(new ScanStatus { State = ScanState.SearchingPanel }) &&
+            !statusGate.Observe(new ScanStatus { State = ScanState.Detected }));
+    }
+
     private static void TestSettingsPersistence()
     {
         // Use the working directory: a published exe may be blocked from writing
@@ -522,19 +634,59 @@ internal static class UnitTests
             def.Weights["HpPercent"] = 1.0;
             def.Weights["EnergyRecharge"] = 0.5;
             def.ShowBreakdown = false;
+            def.ColorScoreByRange = true;
+            def.ScoreColorTiers = new List<ScoreColorTier>
+            {
+                new() { Min = 0, Color = "#AABBCC" },
+                new() { Min = 25, Color = "#112233" },
+                new() { Min = 45.5, Color = "#445566" },
+                new() { Min = 65, Color = "#778899" },
+            };
             store.Save(def);
             var reloaded = new SettingsStore(path).Current;
             Check("权重与明细开关能持久化并重新读取", reloaded.WeightMap[StatKey.CritRate] == 3.0 &&
                 reloaded.WeightMap[StatKey.HpPercent] == 1.0 && !reloaded.ShowBreakdown);
+            Check("数字颜色区间/颜色能持久化并重新读取", reloaded.ColorScoreByRange &&
+                reloaded.ScoreColorTiers.Select(t => t.Min).SequenceEqual(new[] { 0.0, 25.0, 45.5, 65.0 }) &&
+                reloaded.ScoreColorTiers.Select(t => t.Color).SequenceEqual(new[] { "#AABBCC", "#112233", "#445566", "#778899" }));
+            var clone = reloaded.Clone();
+            clone.ScoreColorTiers[0].Color = "#000000";
+            Check("数字颜色配置 Clone 为深拷贝", reloaded.ScoreColorTiers[0].Color == "#AABBCC");
+
+            var off = reloaded;
+            off.ColorScoreByRange = false;
+            store.Save(off);
+            Check("数字颜色启用开关能持久化", !new SettingsStore(path).Current.ColorScoreByRange);
+
+            // Legacy v1 settings had no colour fields at all: they must gain the
+            // default bands rather than null / empty tiers.
+            File.WriteAllText(path,
+                "{\"Version\":1,\"Weights\":{\"CritRate\":2.0,\"CritDamage\":1.0},\"ShowBreakdown\":true}");
+            var legacy = new SettingsStore(path).Current;
+            Check("旧版设置文件自动补默认数字颜色", legacy.Version >= 2 && legacy.ColorScoreByRange &&
+                legacy.ScoreColorTiers.Count == 4 &&
+                legacy.ScoreColorTiers.Select(t => t.Min).SequenceEqual(new[] { 0.0, 40.0, 50.0, 60.0 }));
 
             var odd = AppSettings.CreateDefault();
             odd.Weights["CritRate"] = -5;
             odd.Weights["HpPercent"] = 1000;
             odd.Weights.Remove("DefFlat");
+            odd.ScoreColorTiers = new List<ScoreColorTier>
+            {
+                new() { Min = 0, Color = "#ABC" },
+                new() { Min = 0, Color = "#123456" },
+                new() { Min = -2, Color = "#654321" },
+                new() { Min = 99999, Color = "oops" },
+            };
             store.Save(odd);
             var clamped = new SettingsStore(path).Current;
             Check("非法/缺失权重会被夹紧或补默认值", clamped.WeightMap[StatKey.CritRate] == 0 &&
                 clamped.WeightMap[StatKey.HpPercent] == 100 && clamped.WeightMap[StatKey.DefFlat] == 0);
+            Check("非法数字颜色区间/颜色保存时会被修复", clamped.ScoreColorTiers.Count == 4 &&
+                clamped.ScoreColorTiers.Select(t => t.Min).SequenceEqual(new[] { 0.0, 40.0, 50.0, 60.0 }) &&
+                clamped.ScoreColorTiers[0].Color == "#D8E2F0" &&
+                clamped.ScoreColorTiers[1].Color == "#123456" &&
+                clamped.ScoreColorTiers[3].Color == "#FF6B62");
 
             File.WriteAllText(path, "{ this is not valid json");
             var recovered = new SettingsStore(path).Current;
