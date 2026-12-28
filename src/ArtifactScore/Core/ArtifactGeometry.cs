@@ -43,9 +43,23 @@ public static class ArtifactGeometry
     // top offset 90 px / 655 = 0.1374; height 211 px / 655 = 0.3221.
     public const double CardTopFromWidth = 0.1374;
     public const double CardHeightFromWidth = 0.3221;
+    // v1.2.2: inventory card top is anchored to the OCR-measured first substat
+    // row instead of the cream-panel top. Reference: first row top 642.5 px,
+    // card top 628 px → gap 14.5 px = 0.0221 × 655. If a new UI banner (e.g.
+    // "祝圣之霜定义") pushes the cream body and the substats down, the card
+    // follows the substats instead of drifting relative to them.
+    public const double CardTopOffsetFromWidth = 0.0221;
 
     public const double OcrUpscale = 2.0;
     public const double OcrFallbackUpscale = 1.5;
+
+    // v1.2.2: generous block fallback. It starts at the cream-body top (which
+    // may be just below the purple "祝圣之霜定义" banner) and ends just below
+    // the green set-name line, excluding the set-bonus prose. This lets the
+    // block parser see the "+20" row, all substat rows and the set name even
+    // when the tight ROI is off by a row or the panel has an extra banner.
+    public const double BlockRoiTopFromWidth = 0.010;
+    public const double BlockRoiBottomFromWidth = 0.540;
 
     public static Rectangle SubstatRoi(Rectangle panel)
     {
@@ -54,6 +68,16 @@ public static class ArtifactGeometry
         int right = panel.Left + (int)Math.Round(RoiRight * panel.Width);
         int bottom = panel.Top + (int)Math.Round(RoiBottomFromWidth * panel.Width);
         // Guard against pathological panels; for real layouts this is a no-op.
+        bottom = Math.Clamp(bottom, Math.Min(panel.Bottom, y + 24), panel.Bottom);
+        return Rectangle.FromLTRB(x, y, right, bottom);
+    }
+
+    public static Rectangle SubstatBlockRoi(Rectangle panel)
+    {
+        int x = panel.Left + (int)Math.Round(RoiLeft * panel.Width);
+        int y = panel.Top + (int)Math.Round(BlockRoiTopFromWidth * panel.Width);
+        int right = panel.Left + (int)Math.Round(RoiRight * panel.Width);
+        int bottom = panel.Top + (int)Math.Round(BlockRoiBottomFromWidth * panel.Width);
         bottom = Math.Clamp(bottom, Math.Min(panel.Bottom, y + 24), panel.Bottom);
         return Rectangle.FromLTRB(x, y, right, bottom);
     }

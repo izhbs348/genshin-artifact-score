@@ -170,5 +170,23 @@ public sealed class OverlayModel
     public double FrameMs { get; init; }
     public bool Demo { get; init; }
       public ArtifactScreenMode Mode { get; init; }
-      public DateTime Timestamp { get; init; } = DateTime.Now;
+    public DateTime Timestamp { get; init; } = DateTime.Now;
+
+    /// <summary>Shallow copy with a replacement placement (used for sticky positioning).</summary>
+    public OverlayModel WithPlacement(OverlayPlacement placement) => new()
+    {
+        Stats = Stats,
+        Score = Score,
+        Placement = placement,
+        PanelRect = PanelRect,
+        SubstatRoi = SubstatRoi,
+        SubstatBounds = SubstatBounds,
+        ArtifactSlot = ArtifactSlot,
+        DetectMs = DetectMs,
+        OcrMs = OcrMs,
+        FrameMs = FrameMs,
+        Demo = Demo,
+        Mode = Mode,
+        Timestamp = Timestamp,
+    };
 }

@@ -15,7 +15,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        bool cliMode = args.Any(a => a is "--self-test" or "--analyze" or "--grab-screen" or "--help" or "-h" or "--version" or "--reset-settings" or "--ui-shot" or "--game-probe");
+        bool cliMode = args.Any(a => a is "--self-test" or "--analyze" or "--ocr-dump" or "--grab-screen" or "--help" or "-h" or "--version" or "--reset-settings" or "--ui-shot" or "--game-probe");
         if (cliMode) EnableCliOutput();
         try
         {
@@ -75,6 +75,10 @@ internal static class Program
             if (args.Any(a => a == "--analyze"))
             {
                 return RunAnalyze(args).GetAwaiter().GetResult();
+            }
+            if (args.Any(a => a == "--ocr-dump"))
+            {
+                return RunOcrDump(args).GetAwaiter().GetResult();
             }
             if (args.Any(a => a == "--grab-screen"))
             {
@@ -406,6 +410,82 @@ internal static class Program
         ScreenCapture.MakeOpaque(shot);
         shot.Save(path, ImageFormat.Png);
         Console.WriteLine("  " + path);
+    }
+
+    /// <summary>
+    /// Developer diagnostic: dump raw OCR lines (with bounds and parser status)
+    /// for a detail-panel image. Optional --roi x,y,w,h overrides the ROI.
+    /// </summary>
+    private static async Task<int> RunOcrDump(string[] args)
+    {
+        string? imagePath = GetArg(args, "--ocr-dump");
+        if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
+        {
+            Console.Error.WriteLine("找不到截图：" + imagePath);
+            return 2;
+        }
+        using var image = AnalysisPipeline.LoadAsArgb(imagePath);
+        using var ocr = SubstatOcr.TryCreate(out string ocrError);
+        if (ocr == null)
+        {
+            Console.Error.WriteLine(ocrError);
+            return 2;
+        }
+        Console.WriteLine($"image: {image.Width}x{image.Height}");
+        Rectangle? panel = PanelDetector.Detect(image);
+        Console.WriteLine(panel.HasValue
+            ? $"panel: {panel.Value.X},{panel.Value.Y} {panel.Value.Width}x{panel.Value.Height}"
+            : "panel: null");
+        Rectangle roi;
+        string? roiArg = GetArg(args, "--roi");
+        if (!string.IsNullOrWhiteSpace(roiArg))
+        {
+            var parts = roiArg.Split(',', StringSplitOptions.TrimEntries);
+            if (parts.Length != 4 || !int.TryParse(parts[0], out int rx) || !int.TryParse(parts[1], out int ry) ||
+                !int.TryParse(parts[2], out int rw) || !int.TryParse(parts[3], out int rh))
+            {
+                Console.Error.WriteLine("--roi 需要 x,y,w,h");
+                return 2;
+            }
+            roi = new Rectangle(rx, ry, rw, rh);
+            Console.WriteLine($"roi (override): {roi.X},{roi.Y} {roi.Width}x{roi.Height}");
+        }
+        else if (panel.HasValue)
+        {
+            roi = ArtifactGeometry.SubstatRoi(panel.Value);
+            Console.WriteLine($"roi: {roi.X},{roi.Y} {roi.Width}x{roi.Height}");
+        }
+        else
+        {
+            Console.Error.WriteLine("no panel; pass --roi x,y,w,h");
+            return 1;
+        }
+
+        var scales = new List<double>();
+        string? scaleArg = GetArg(args, "--scale");
+        if (!string.IsNullOrWhiteSpace(scaleArg) && double.TryParse(scaleArg, NumberStyles.Float, CultureInfo.InvariantCulture, out double single))
+            scales.Add(single);
+        else
+            scales.AddRange(new[] { ArtifactGeometry.OcrUpscale, ArtifactGeometry.OcrFallbackUpscale });
+
+        foreach (double scale in scales)
+        {
+            OcrReadResult read = await ocr.ReadRegionAsync(image, roi, scale, whiteTextMask: false);
+            Console.WriteLine($"--- {scale:0.0}x input {read.InputWidth}x{read.InputHeight} · OCR {read.OcrMs:0} ms · lines {read.Lines.Count}");
+            foreach (var line in read.Lines.OrderBy(l => l.Bounds.Top).ThenBy(l => l.Bounds.Left))
+            {
+                var p = SubstatTextParser.ParseLine(line.Text);
+                string tag = p.Label == null
+                    ? "non-stat"
+                    : $"label={p.Label} value={p.Value?.ToString() ?? "null"} pct={p.HasPercent} fuzzy={p.LabelIsFuzzy}";
+                Console.WriteLine($"  [{line.Bounds.X:0.0},{line.Bounds.Y:0.0} {line.Bounds.Width:0.0}x{line.Bounds.Height:0.0}] {line.Text}  -> {tag}");
+            }
+            var strict = SubstatFrameParser.Parse(read.Lines);
+            Console.WriteLine($"  strict: valid={strict.Valid} error={strict.Error} stats={strict.Stats.Count}");
+            var lenient = SubstatFrameParser.ParseAllowTrailingProse(read.Lines);
+            Console.WriteLine($"  lenient: valid={lenient.Valid} error={lenient.Error} stats={lenient.Stats.Count}");
+        }
+        return 0;
     }
 
     private static async Task<int> RunAnalyze(string[] args)

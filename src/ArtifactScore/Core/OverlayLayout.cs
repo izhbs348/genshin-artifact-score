@@ -11,7 +11,7 @@ public static class OverlayLayout
     /// The panel and text bounds are physical screen pixels, so the result adapts
     /// to resolution, aspect ratio and UI scale without hard-coded coordinates.
     /// </summary>
-    public static OverlayPlacement? Compute(Rectangle panel, float substatTextRight)
+    public static OverlayPlacement? Compute(Rectangle panel, float substatTextRight, float? substatTop = null)
     {
         if (panel.Width < 120 || panel.Height < 160) return null;
 
@@ -23,7 +23,10 @@ public static class OverlayLayout
         if (safeLeft > cardLeft) cardLeft = safeLeft;
 
         int cardRight = panel.Right - (int)Math.Round(ArtifactGeometry.CardRightMargin * pw);
-        int cardTop = panel.Top + (int)Math.Round(ArtifactGeometry.CardTopFromWidth * pw);
+        int cardTop = substatTop.HasValue
+            ? (int)Math.Round(substatTop.Value - ArtifactGeometry.CardTopOffsetFromWidth * pw)
+            : panel.Top + (int)Math.Round(ArtifactGeometry.CardTopFromWidth * pw);
+        cardTop = Math.Max(cardTop, panel.Top + 4);
         int cardHeight = (int)Math.Round(ArtifactGeometry.CardHeightFromWidth * pw);
         int cardWidth = cardRight - cardLeft;
 

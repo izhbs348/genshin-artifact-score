@@ -58,43 +58,68 @@ public static class AnalysisPipeline
         if (panel != null)
         {
             var roi = ArtifactGeometry.SubstatRoi(panel.Value);
+            var blockRoi = ArtifactGeometry.SubstatBlockRoi(panel.Value);
             FrameParseResult? bestParsed = null;
             OcrReadResult? bestRead = null;
             string bestInput = "";
-            foreach (double scale in new[] { ArtifactGeometry.OcrUpscale, ArtifactGeometry.OcrFallbackUpscale })
+
+            async Task TryInventoryAsync(Rectangle region, bool blockMode, double scale, string label)
             {
-                var read = await ocr.ReadStatsAsync(image, panel.Value, scale, ct);
+                var read = await ocr.ReadRegionAsync(image, region, scale, whiteTextMask: false, ct);
                 ocrMs += read.OcrMs;
-                var parsed = SubstatFrameParser.Parse(read.Lines);
-                if (!parsed.Valid && read.Lines.Count > 4)
+                FrameParseResult parsed;
+                if (blockMode)
                 {
-                    // The wider width-anchored ROI can include the green set name
-                    // below row 4 on some layouts; ignore only trailing prose
-                    // lines that carry no stat label. Malformed stat lines still fail.
-                    var lenient = SubstatFrameParser.ParseAllowTrailingProse(read.Lines);
-                    if (lenient.Valid) parsed = lenient;
-                }
-                lastOcr = read;
-                lastParsed = parsed;
-                lastInput = $"{read.InputWidth}x{read.InputHeight} @ {scale:0.0}x";
-                if (parsed.Valid)
-                {
-                    // v1.2.1: a 3-row result can be a clipped/omitted 4th row (e.g.
-                    // a shorter detail panel or a transient OCR miss). Try the
-                    // fallback scale too and keep the valid result with more rows.
-                    if (bestParsed == null || parsed.Stats.Count > bestParsed.Stats.Count)
-                    {
-                        bestParsed = parsed;
-                        bestRead = read;
-                        bestInput = lastInput;
-                    }
-                    if (bestParsed.Stats.Count >= 4) break;
+                    parsed = SubstatFrameParser.ParseSubstatBlock(read.Lines);
+                    if (!parsed.Valid)
+                        parseErrors.Add($"{label} {scale:0.0}x: {parsed.Error}");
                 }
                 else
                 {
-                    parseErrors.Add($"{scale:0.0}x: {parsed.Error}");
+                    parsed = SubstatFrameParser.Parse(read.Lines);
+                    if (!parsed.Valid && read.Lines.Count > 4)
+                    {
+                        // The width-anchored ROI can include the green set name
+                        // below row 4; ignore only trailing prose lines that carry
+                        // no stat label. Malformed stat lines still fail.
+                        var lenient = SubstatFrameParser.ParseAllowTrailingProse(read.Lines);
+                        if (lenient.Valid) parsed = lenient;
+                        else parseErrors.Add($"{label} {scale:0.0}x: {parsed.Error}；宽容解析: {lenient.Error}");
+                    }
+                    else if (!parsed.Valid)
+                    {
+                        parseErrors.Add($"{label} {scale:0.0}x: {parsed.Error}");
+                    }
+                }
+                if (parsed.Valid && (bestParsed == null || parsed.Stats.Count > bestParsed.Stats.Count))
+                {
+                    bestParsed = parsed;
+                    bestRead = read;
+                    bestInput = $"{label} {read.InputWidth}x{read.InputHeight} @ {scale:0.0}x";
                 }
             }
+
+            // Primary fast path: tight ROI. Try the fallback scale when fewer
+            // than 4 rows were read (a clipped row or a transient OCR miss).
+            foreach (double scale in new[] { ArtifactGeometry.OcrUpscale, ArtifactGeometry.OcrFallbackUpscale })
+            {
+                await TryInventoryAsync(roi, blockMode: false, scale, "紧 ROI");
+                if (bestParsed != null && bestParsed.Stats.Count >= 4) break;
+            }
+
+            // v1.2.2 fallback: a generous block that starts at the cream-body
+            // top and ends at the set-name line. It tolerates leading "+20" /
+            // purple "祝圣之霜定义" banner lines and a vertically shifted
+            // substat block without hard-failing on the extra OCR lines.
+            if (bestParsed == null || bestParsed.Stats.Count < 4)
+            {
+                foreach (double scale in new[] { ArtifactGeometry.OcrUpscale, ArtifactGeometry.OcrFallbackUpscale })
+                {
+                    await TryInventoryAsync(blockRoi, blockMode: true, scale, "宽 ROI");
+                    if (bestParsed != null && bestParsed.Stats.Count >= 4) break;
+                }
+            }
+
             if (bestParsed != null)
             {
                 lastParsed = bestParsed;
@@ -105,7 +130,11 @@ public static class AnalysisPipeline
             if (lastParsed != null && lastParsed.Valid)
             {
                 var textRight = lastParsed.Stats.Max(s => s.Bounds.Right);
-                var placement = OverlayLayout.Compute(panel.Value, textRight);
+                // v1.2.2: anchor the card to the first substat row, not the
+                // cream-panel top. Extra UI banners can move the cream body and
+                // substats together; the card must stay aligned with the rows.
+                var firstTop = lastParsed.Stats.Min(s => s.Bounds.Top);
+                var placement = OverlayLayout.Compute(panel.Value, textRight, firstTop);
                 if (placement != null)
                 {
                     var stats = lastParsed.Stats;

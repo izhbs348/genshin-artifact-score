@@ -16,6 +16,10 @@ namespace ArtifactScore.Core;
 ///    (4 when a row appears to be missing), so a one-frame OCR miss never
 ///    updates the score or moves the card;
 ///  * a pure placement shift with identical content requires 2 identical frames;
+///  * a content change whose placement is within the jitter tolerance keeps the
+///    previous placement (sticky card), so switching between artifacts with the
+///    same layout does not move the card by the OCR's 3–5 px noise; a real
+///    layout change (e.g. the purple banner shifting the rows ~50 px) still moves;
 ///  * "identical" means the same content key and placements within ~8% of the
 ///    card window size.
 /// </summary>
@@ -93,8 +97,19 @@ public sealed class OverlayStabilizer
 
         if (_candidateFrames < required) return false;
 
-        Commit(model, key);
-        emit = model;
+        // v1.2.2: same-layout artifact switches keep the previous card position
+        // when the new placement is only OCR-noise apart (≤ ~8 px, tighter than
+        // the 18 px same-content jitter tolerance). A real layout change (purple
+        // banner → rows ~50 px lower) moves, and a transitional frame that is
+        // 7 px off / 2 px larger is corrected by the next artifact instead of
+        // being kept for the rest of the session.
+        var emitModel = model;
+        int stickyTolerance = Math.Clamp(
+            (int)Math.Round(Math.Max(model.Placement.Window.Width, model.Placement.Window.Height) * 0.035), 4, 12);
+        if (_last != null && PlacementsNear(model.Placement, _last.Placement, stickyTolerance))
+            emitModel = model.WithPlacement(_last.Placement);
+        Commit(emitModel, key);
+        emit = emitModel;
         return true;
     }
 
@@ -114,9 +129,14 @@ public sealed class OverlayStabilizer
 
     public static bool PlacementsNear(OverlayPlacement a, OverlayPlacement b)
     {
-        if (a == b) return true;
         int tolerance = Math.Clamp(
             (int)Math.Round(Math.Max(a.Window.Width, a.Window.Height) * 0.08), 10, 28);
+        return PlacementsNear(a, b, tolerance);
+    }
+
+    public static bool PlacementsNear(OverlayPlacement a, OverlayPlacement b, int tolerance)
+    {
+        if (a == b) return true;
         return RectNear(a.Window, b.Window, tolerance) && RectNear(a.Card, b.Card, tolerance);
     }
 

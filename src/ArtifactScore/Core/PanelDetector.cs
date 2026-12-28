@@ -15,6 +15,13 @@ public static class PanelDetector
     private const double RefR = 0.34655;
     private const double RefG = 0.33627;
     private const double RefB = 0.31718;
+    // The cream detail panel is an exact UI colour (#ECE5D8): 236,229,216.
+    // 0.020 used to be far too loose — bright beige in-game backgrounds (e.g.
+    // 190,177,161, distance ≈ 0.018) were classified as panel pixels and merged
+    // with the cream body. That inflated the detected width from 655 to ~838 px
+    // (moving/resizing the overlay card) and sometimes broke the aspect filter,
+    // causing "未检测到圣遗物详情面板". Real UI pixels sit well inside 0.010.
+    private const double CreamTolerance = 0.010;
 
     private readonly struct Component
     {
@@ -47,17 +54,17 @@ public static class PanelDetector
             g.DrawImage(screenshot, new Rectangle(0, 0, tw, th), 0, 0, screenshot.Width, screenshot.Height, GraphicsUnit.Pixel);
         }
 
-        byte[] mask = BuildMask(thumb);
-        var components = FindComponents(mask, tw, th, Math.Max(32, (int)(tw * (double)th * 0.002)));
-        Component? best = null;
-        int areaFloor = (int)(tw * (double)th * 0.020);
-        foreach (var c in components)
+        bool usedNearWhite = false;
+        byte[] mask = BuildMask(thumb, includeNearWhite: false);
+        Component? best = PickBest(mask, tw, th);
+        if (best == null)
         {
-            if (c.Area < areaFloor) continue;
-            double ratio = c.Bounds.Width / (double)c.Bounds.Height;
-            if (ratio < 0.55 || ratio > 0.95) continue;
-            if (c.Bounds.Height < th * 0.20) continue;
-            if (best == null || c.Area > best.Value.Area) best = c;
+            // Overexposed / HDR-tone-mapped cream can become near white. Only
+            // take that fallback pass when the strict cream pass found nothing,
+            // so a bright neutral background can never merge with a normal panel.
+            usedNearWhite = true;
+            mask = BuildMask(thumb, includeNearWhite: true);
+            best = PickBest(mask, tw, th);
         }
         if (best == null) return null;
 
@@ -87,7 +94,7 @@ public static class PanelDetector
             g.DrawImage(screenshot, new Rectangle(0, 0, crop.Width, crop.Height), lx, ly, cropW, cropH, GraphicsUnit.Pixel);
         }
 
-        byte[] fullMask = BuildMask(crop);
+        byte[] fullMask = BuildMask(crop, usedNearWhite);
         var fullComponents = FindComponents(fullMask, crop.Width, crop.Height, Math.Max(64, (int)(crop.Width * (double)crop.Height * 0.015)));
         Component? refined = null;
         foreach (var c in fullComponents)
@@ -118,7 +125,23 @@ public static class PanelDetector
             Math.Max(1, (int)Math.Round(cb.Height * fy)));
     }
 
-    private static byte[] BuildMask(Bitmap bmp)
+    private static Component? PickBest(byte[] mask, int w, int h)
+    {
+        var components = FindComponents(mask, w, h, Math.Max(32, (int)(w * (double)h * 0.002)));
+        Component? best = null;
+        int areaFloor = (int)(w * (double)h * 0.020);
+        foreach (var c in components)
+        {
+            if (c.Area < areaFloor) continue;
+            double ratio = c.Bounds.Width / (double)c.Bounds.Height;
+            if (ratio < 0.55 || ratio > 0.95) continue;
+            if (c.Bounds.Height < h * 0.20) continue;
+            if (best == null || c.Area > best.Value.Area) best = c;
+        }
+        return best;
+    }
+
+    private static byte[] BuildMask(Bitmap bmp, bool includeNearWhite)
     {
         int w = bmp.Width, h = bmp.Height;
         byte[] mask = new byte[w * h];
@@ -146,10 +169,10 @@ public static class PanelDetector
                             double dr = r / (double)sum - RefR;
                             double dg = g / (double)sum - RefG;
                             double db = b / (double)sum - RefB;
-                            cream = dr * dr + dg * dg + db * db <= 0.020 * 0.020;
+                            cream = dr * dr + dg * dg + db * db <= CreamTolerance * CreamTolerance;
                         }
                     }
-                    if (!cream)
+                    if (!cream && includeNearWhite)
                     {
                         int mn = Math.Min(r, Math.Min(g, b));
                         int mx = Math.Max(r, Math.Max(g, b));

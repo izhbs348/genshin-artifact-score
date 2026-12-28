@@ -24,6 +24,8 @@ internal static class UnitTests
         TestBreakdownRows();
         TestLayoutSafety();
         TestShortDetailPanelLayout();
+        TestSubstatBlockAndBannerLayout();
+        TestDetectorIgnoresBackground();
         TestCharacterParserAndLayout();
         TestOverlayStabilizer();
         TestRowRecoveryGeometry();
@@ -361,6 +363,123 @@ internal static class UnitTests
             shortCard == null ? "null" : $"{shortCard.Card}");
     }
 
+    private static void TestSubstatBlockAndBannerLayout()
+    {
+        // Reproduces the real "止于宏伟梦醒的时刻" detail page: a purple
+        // "祝圣之霜定义" banner sits above "+20", and the 4 substats are 52 px
+        // lower than on the reference artifact. The generous block ROI reads
+        // "+20" + 4 stats + set name; the block parser skips the leading header
+        // lines and stops at the set name.
+        var lines = new List<OcrTextLine>
+        {
+            Line("+ 20", 0),
+            Line("· 暴 击 率 + 9 · 3 ％", 47),
+            Line("· 暴 击 伤 害 + 7 · 0 ％", 99),
+            Line("· 元 素 充 能 效 率 + 5 · 2 ％", 151),
+            Line("· 生 命 值 + 807", 203),
+            Line("影 中 沉 凝 的 幻 灭 ：", 255),
+            Line("2 件 套 ： 攻 击 力 提 高 18 ％", 306),
+        };
+        var block = SubstatFrameParser.ParseSubstatBlock(lines);
+        Check("宽块解析：跳过 +20 与套装名，读全 4 条词条",
+            block.Valid && block.Stats.Count == 4 &&
+            block.Stats.Select(s => s.Key).SequenceEqual(new[]
+            {
+                StatKey.CritRate, StatKey.CritDamage, StatKey.EnergyRecharge, StatKey.HpFlat,
+            }) &&
+            Math.Abs(block.Stats[0].Value - 9.3) < 1e-6 && Math.Abs(block.Stats[2].Value - 5.2) < 1e-6 &&
+            Math.Abs(block.Stats[3].Value - 807) < 1e-6 &&
+            !SubstatFrameParser.Parse(lines).Valid &&
+            !SubstatFrameParser.ParseAllowTrailingProse(lines).Valid,
+            $"valid={block.Valid} count={block.Stats.Count} err={block.Error}");
+
+        var banner = new List<OcrTextLine> { Line("祝 圣 之 霜 定 义", -46) };
+        banner.AddRange(lines);
+        var bannerBlock = SubstatFrameParser.ParseSubstatBlock(banner);
+        Check("宽块解析：紫色横幅等前置说明被跳过且不影响 4 条词条",
+            bannerBlock.Valid && bannerBlock.Stats.Count == 4, bannerBlock.Error);
+
+        var five = new List<OcrTextLine>
+        {
+            Line("+ 20", 0),
+            Line("· 暴 击 率 + 9.3 ％", 47),
+            Line("· 暴 击 伤 害 + 7.0 ％", 99),
+            Line("· 元 素 充 能 效 率 + 5.2 ％", 151),
+            Line("· 生 命 值 + 807", 203),
+            Line("· 攻 击 力 + 18", 255),
+        };
+        var fiveParsed = SubstatFrameParser.ParseSubstatBlock(five);
+        Check("宽块解析：出现第 5 条词条时拒绝而不是静默截断",
+            !fiveParsed.Valid && fiveParsed.Error.Contains("行数异常"), fiveParsed.Error);
+
+        var malformed = new List<OcrTextLine>
+        {
+            Line("+ 20", 0),
+            Line("· 暴 击 率 + 9.3 ％", 47),
+            Line("· 暴 击 伤 害 + 1&2 ％", 99),
+            Line("· 元 素 充 能 效 率 + 5.2 ％", 151),
+            Line("· 生 命 值 + 807", 203),
+            Line("影 中 沉 凝 的 幻 灭 ：", 255),
+        };
+        Check("宽块解析：损坏的词条行仍整帧失败，不会被套装名提前收尾掩盖",
+            !SubstatFrameParser.ParseSubstatBlock(malformed).Valid);
+
+        // Card placement follows the first substat row when the cream body is
+        // shifted down by the purple banner.
+        var shiftedPanel = new Rectangle(1744, 596, 655, 843);
+        var shifted = OverlayLayout.Compute(shiftedPanel, 2108.5f, 691.5f);
+        Check("带紫色横幅的详情面板：评分卡按词条块锚定，仍为 206×211 且完整包住 4 行",
+            shifted != null && shifted.Card == new Rectangle(2173, 677, 206, 211) &&
+            shifted.Card.Top < 691.5f && shifted.Card.Bottom > 879.5f,
+            shifted == null ? "null" : shifted.Card.ToString());
+        var referenceCard = OverlayLayout.Compute(new Rectangle(1744, 538, 655, 901), 2110f, 642.5f);
+        Check("常规详情面板：卡片位置保持 2173,628 206×211",
+            referenceCard != null && referenceCard.Card == new Rectangle(2173, 628, 206, 211),
+            referenceCard == null ? "null" : referenceCard.Card.ToString());
+
+        var blockRoi = ArtifactGeometry.SubstatBlockRoi(shiftedPanel);
+        var tightRoi = ArtifactGeometry.SubstatRoi(shiftedPanel);
+        Check("宽块 ROI 从面板顶部附近开始并覆盖前 4 行与套装名，且不伸入 2 件套说明",
+            blockRoi.Top <= tightRoi.Top && blockRoi.Bottom >= 930 && blockRoi.Bottom <= 952 &&
+            blockRoi.Bottom > tightRoi.Bottom,
+            $"block={blockRoi} tight={tightRoi}");
+    }
+
+    private static void TestDetectorIgnoresBackground()
+    {
+        // A bright in-game background at the right edge used to be classified
+        // as cream (190,177,161 is only ~0.018 from the reference cream) and
+        // merged with the detail panel, inflating its width from 655 to ~838 px.
+        // Both beige and near-white backgrounds must stay out of a normal cream
+        // panel's connected component.
+        bool ok = true;
+        string detail = "";
+        foreach (var (name, bg) in new[]
+        {
+            ("beige", Color.FromArgb(190, 177, 161)),
+            ("near-white", Color.FromArgb(250, 249, 246)),
+        })
+        {
+            using var bmp = new Bitmap(1280, 800, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(bg);
+                using var cream = new SolidBrush(Color.FromArgb(236, 229, 216));
+                g.FillRectangle(cream, new Rectangle(860, 270, 328, 451));
+            }
+            var p = PanelDetector.Detect(bmp);
+            bool good = p != null &&
+                        Math.Abs(p.Value.Width - 328) <= 4 && Math.Abs(p.Value.Height - 451) <= 4 &&
+                        Math.Abs(p.Value.Left - 860) <= 4 && Math.Abs(p.Value.Top - 270) <= 4;
+            if (!good)
+            {
+                ok = false;
+                detail += $"{name}:{p} ";
+            }
+        }
+        Check("面板检测不被米色/近白背景粘连（宽度不会被撑大或被误拒绝）", ok, detail);
+    }
+
     private static void TestRendererSizes()
     {
         var custom = AppSettings.CreateDefault().WeightMap;
@@ -584,6 +703,47 @@ internal static class UnitTests
         stSlot.Observe(flower, settings, out _);
         Check("稳定性：换部位但仅3行时需2帧（1/2）", !stSlot.Observe(featherPartial, settings, out _));
         Check("稳定性：换部位但仅3行时需2帧（2/2）", stSlot.Observe(featherPartial, settings, out _));
+
+        // v1.2.2: switching between artifacts with the same layout used to move
+        // the card by the OCR's 3–5 px row-top noise. Same-layout changes now
+        // reuse the previous placement; a ~50 px layout shift still moves.
+        var stSticky = new OverlayStabilizer();
+        var stickyBase = StabilizerModel(4, 8.9, window);
+        stSticky.Observe(stickyBase, settings, out _);
+        stSticky.Observe(stickyBase, settings, out _);
+        var nearNext = StabilizerModel(4, 12.3, new Rectangle(window.X, window.Y + 5, window.Width, window.Height));
+        Check("稳定性：同布局换圣遗物（位置差5px）需2帧确认（1/2）", !stSticky.Observe(nearNext, settings, out _));
+        Check("稳定性：同布局换圣遗物沿用上一位置，评分已更新且卡片不抖动",
+            stSticky.Observe(nearNext, settings, out var stickyEmit) && stickyEmit != null &&
+            stickyEmit.Placement.Window == window && Math.Abs(stickyEmit.Score.Total - 51.0) < 0.01,
+            stickyEmit == null ? "null" : $"window={stickyEmit.Placement.Window} score={stickyEmit.Score.ScoreText}");
+
+        var stFar = new OverlayStabilizer();
+        var farBase = StabilizerModel(4, 8.9, window);
+        stFar.Observe(farBase, settings, out _);
+        stFar.Observe(farBase, settings, out _);
+        var bannerNext = StabilizerModel(4, 12.3, new Rectangle(window.X, window.Y + 50, window.Width, window.Height));
+        Check("稳定性：真实布局变化（+50px 紫色横幅）需2帧（1/2）", !stFar.Observe(bannerNext, settings, out _));
+        Check("稳定性：真实布局变化连续2帧后卡片跟随移动",
+            stFar.Observe(bannerNext, settings, out var farEmit) && farEmit != null &&
+            farEmit.Placement.Window.Y == window.Y + 50,
+            farEmit == null ? "null" : farEmit.Placement.Window.ToString());
+
+        // A transitional frame 7 px right / 2 px larger must not be kept sticky:
+        // the next artifact corrects the card back to its proper geometry.
+        var stCorr = new OverlayStabilizer();
+        var corrBase = StabilizerModel(4, 8.9, window);
+        stCorr.Observe(corrBase, settings, out _);
+        stCorr.Observe(corrBase, settings, out _);
+        var tiny5 = StabilizerModel(4, 12.3, new Rectangle(window.X, window.Y + 5, window.Width, window.Height));
+        stCorr.Observe(tiny5, settings, out _);
+        stCorr.Observe(tiny5, settings, out _);
+        var off7 = StabilizerModel(4, 15.5, new Rectangle(window.X + 7, window.Y + 3, window.Width + 2, window.Height + 2));
+        Check("稳定性：偏7px/大2px的过渡帧需2帧确认（1/2）", !stCorr.Observe(off7, settings, out _));
+        Check("稳定性：偏7px/大2px的过渡帧不被粘住，下一件圣遗物会回正",
+            stCorr.Observe(off7, settings, out var corrEmit) && corrEmit != null &&
+            corrEmit.Placement.Window == new Rectangle(window.X + 7, window.Y + 3, 222, 227),
+            corrEmit == null ? "null" : corrEmit.Placement.Window.ToString());
     }
 
     private static void TestRowRecoveryGeometry()
