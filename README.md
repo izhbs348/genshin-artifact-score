@@ -66,13 +66,13 @@
 
 | 文件 | 说明 |
 |---|---|
-| [GenshinArtifactScore-v1.2.1-win-x64.zip](https://github.com/izhbs348/genshin-artifact-score/releases/download/v1.2.1/GenshinArtifactScore-v1.2.1-win-x64.zip) | **完整运行库便携版**（约 123 MB，推荐；无需安装 .NET） |
+| [GenshinArtifactScore-v1.2.1-win-x64.zip](https://github.com/izhbs348/genshin-artifact-score/releases/download/v1.2.1/GenshinArtifactScore-v1.2.1-win-x64.zip) | **完整运行库便携版**（约 124 MB，推荐；无需安装 .NET） |
 | 源码 | 本仓库（C# / .NET 8 / WinForms + Win32 + Windows OCR） |
 
 当前版本 SHA-256（zip）：
 
 ```text
-7F6F0ED6A454B05212B8DF46F5387D6AD2C561A65C55F692DA964F3B1ACB4B2F
+E00702FC0A66E658A07F2E4D1A77DFB81FDDCC7962076D9E684239FC8729EB8B
 ```
 
 **安装 / 启动：**
