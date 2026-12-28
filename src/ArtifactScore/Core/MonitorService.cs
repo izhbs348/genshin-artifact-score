@@ -20,6 +20,7 @@ public sealed class MonitorService : IDisposable
     private bool _disposed;
 
     private readonly OverlayStabilizer _stabilizer = new();
+    private readonly AutoActionService _autoAction;
     private bool _overlayEmitted;
     private int _panelMisses;
     private int _readFailures;
@@ -31,6 +32,7 @@ public sealed class MonitorService : IDisposable
     {
         _targetProbe = targetProbe;
         _settingsProvider = settingsProvider;
+        _autoAction = new AutoActionService(targetProbe, settingsProvider);
     }
 
     public event Action<ScanStatus>? StatusChanged;
@@ -229,6 +231,10 @@ public sealed class MonitorService : IDisposable
                                             $"region={stable.SubstatBounds} card={stable.Placement.Card} " +
                                             $"window={stable.Placement.Window} stats={stable.Stats.Count} " +
                                             $"({string.Join("|", stable.Stats.Select(s => s.Label + s.Value + (s.HasPercent ? "%" : "")))})");
+                                // Optional auto lock/favorite: Enqueue only records a request and
+                                // signals a separate worker; it never waits for OCR/capture/click,
+                                // so the score detection loop is unaffected.
+                                _autoAction.Enqueue(stable, target, settings);
                             }
                         }
 
@@ -236,7 +242,8 @@ public sealed class MonitorService : IDisposable
                         {
                             AppLog.Info($"[trace] mode={analysis.Mode} slot={analysis.ArtifactSlot} score={score.ScoreText} region={analysis.SubstatBounds} " +
                                         $"card={placement.Card} window={placement.Window} stats={stats.Count} " +
-                                        $"({string.Join("|", stats.Select(s => s.Label + s.Value + (s.HasPercent ? "%" : "")))})");
+                                        $"({string.Join("|", stats.Select(s => s.Label + s.Value + (s.HasPercent ? "%" : "")))}) " +
+                                        $"detectMs={analysis.DetectMs:0} ocrMs={analysis.OcrMs:0} frameMs={frameMs:0}");
                         }
 
                         string headline = target.IsDemo ? "演示模式 · 实时评分中" : "已识别 · 实时评分中";
@@ -380,5 +387,6 @@ public sealed class MonitorService : IDisposable
         }
         try { _cts?.Dispose(); } catch { }
         try { _wake.Dispose(); } catch { }
+        try { _autoAction.Dispose(); } catch { }
     }
 }

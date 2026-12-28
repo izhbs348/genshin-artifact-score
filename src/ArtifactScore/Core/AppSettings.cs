@@ -6,7 +6,7 @@ namespace ArtifactScore.Core;
 
 public sealed class AppSettings
 {
-    public int Version { get; set; } = 2;
+    public int Version { get; set; } = 3;
 
     /// <summary>Points per 1% for percentage stats and per 1 point for flat stats.</summary>
     public Dictionary<string, double> Weights { get; set; } = DefaultWeightDictionary();
@@ -18,6 +18,22 @@ public sealed class AppSettings
 
     /// <summary>Four ordered bands: Min is inclusive; the last band is open-ended.</summary>
     public List<ScoreColorTier> ScoreColorTiers { get; set; } = ScoreColorPalette.CreateDefaultTiers();
+
+    // ---- v1.2.3: optional in-game auto lock / favorite (default OFF, separate thresholds) ----
+    /// <summary>When true, artifacts scoring at or above <see cref="AutoLockThreshold"/> are auto-locked.</summary>
+    public bool AutoLockEnabled { get; set; }
+
+    /// <summary>Inclusive score threshold for auto-lock, compared with the displayed 1-decimal score.</summary>
+    public double AutoLockThreshold { get; set; } = 40.0;
+
+    /// <summary>When true, artifacts scoring at or above <see cref="AutoFavoriteThreshold"/> are auto-favorited.</summary>
+    public bool AutoFavoriteEnabled { get; set; }
+
+    /// <summary>Inclusive score threshold for auto-favorite, compared with the displayed 1-decimal score.</summary>
+    public double AutoFavoriteThreshold { get; set; } = 40.0;
+
+    [JsonIgnore]
+    public bool AutoActionEnabled => AutoLockEnabled || AutoFavoriteEnabled;
 
     [JsonIgnore]
     public Dictionary<StatKey, double> WeightMap
@@ -54,6 +70,10 @@ public sealed class AppSettings
             ColorScoreByRange = ColorScoreByRange,
             ScoreColorTiers = ScoreColorTiers?.Select(t => t?.Clone() ?? new ScoreColorTier()).ToList()
                               ?? ScoreColorPalette.CreateDefaultTiers(),
+            AutoLockEnabled = AutoLockEnabled,
+            AutoLockThreshold = AutoLockThreshold,
+            AutoFavoriteEnabled = AutoFavoriteEnabled,
+            AutoFavoriteThreshold = AutoFavoriteThreshold,
         };
     }
 
@@ -70,7 +90,14 @@ public sealed class AppSettings
         }
         Weights = normalized;
         ScoreColorTiers = ScoreColorPalette.NormalizeTiers(ScoreColorTiers);
+        if (double.IsNaN(AutoLockThreshold) || double.IsInfinity(AutoLockThreshold))
+            AutoLockThreshold = 40.0;
+        if (double.IsNaN(AutoFavoriteThreshold) || double.IsInfinity(AutoFavoriteThreshold))
+            AutoFavoriteThreshold = 40.0;
+        AutoLockThreshold = Math.Round(Math.Clamp(AutoLockThreshold, 0.0, 9999.0), 1, MidpointRounding.AwayFromZero);
+        AutoFavoriteThreshold = Math.Round(Math.Clamp(AutoFavoriteThreshold, 0.0, 9999.0), 1, MidpointRounding.AwayFromZero);
         if (Version < 2) Version = 2;
+        if (Version < 3) Version = 3;
     }
 
     public static AppSettings CreateDefault()

@@ -8,12 +8,13 @@
 
 - 本软件是**非官方、个人学习与游戏辅助工具**，与米哈游 / HoYoverse（“miHoYo”）及其关联公司**没有任何关联、合作、赞助或认可关系**。
 - “原神”、游戏界面、角色、圣遗物、图标及其它游戏内容/素材的相关权利归 miHoYo 所有。本仓库中的游戏截图仅用于说明本软件的显示效果、OCR 与布局验证及演示；相关版权归原权利人所有。
-- 本软件不是游戏外挂、作弊器或自动化脚本，也不提供任何游戏内数值修改、账号代练、抽卡预测等功能。
+- 本软件不是游戏外挂或作弊器，也不提供任何游戏内数值修改、账号代练、抽卡预测等功能。自 v1.2.3 起提供一个**默认关闭的可选功能**：分数达到用户自设阈值时，自动点击游戏内官方的「锁定 / 收藏」按钮（详见第 2 节）。
 
 ## 2. 工作原理与风险提示
 
 - 本软件通过 Windows GDI 捕获屏幕像素，调用 Windows 内置 `Windows.Media.Ocr` 在**本机离线**识别界面文字，按用户设置的词条权重计算分数，并绘制一个透明、置顶、点击穿透的悬浮评分卡。
-- 本软件**不**读写游戏内存、不修改游戏文件或注册表、不注入 DLL/进程、不安装键盘鼠标钩子、不发送键鼠输入、不自动操作游戏；**不**联网、不上传截图、不收集账号信息。
+- 默认只读：本软件**不**读写游戏内存、不修改游戏文件或注册表、不注入 DLL/进程、不安装键盘鼠标钩子、**不**联网、不上传截图、不收集账号信息。
+- **可选自动锁定 / 收藏（v1.2.3，默认关闭）**：只有用户在设置中明确启用并保存后，程序才会在命中自设阈值时短移系统鼠标并向游戏内「锁定 / 收藏」按钮发送左键点击；每次点击前读取图标状态，已激活不点，最多重试 2 次，完成后恢复鼠标位置。该功能需要本工具与游戏同权限，属于自动化输入，可能违反游戏用户协议并带来账号风险；不启用时程序不发送任何输入。请自行评估是否启用。
 - **但是：在游戏中使用任何第三方工具（包括屏幕读取/叠加类工具）都可能违反游戏用户协议，并可能导致账号处罚、封禁等后果。** 本软件不对账号安全作任何保证；是否使用、如何使用以及由此产生的一切后果，均由使用者自行判断并承担。
 - 请遵守所在地区法律法规及游戏用户协议。请勿将本软件用于商业代练、账号交易、破坏游戏公平性或任何违法用途。
 
@@ -43,6 +44,6 @@
 
 # English Summary
 
-This is an **unofficial, personal, fan-made screen-reading aid**, not affiliated with, endorsed by, or sponsored by miHoYo/HoYoverse. It reads on-screen pixels locally with Windows OCR, computes user-configurable artifact scores, and displays a click-through overlay. It does **not** modify game memory/files, inject code, or send inputs, and it does **not** access the network.
+This is an **unofficial, personal, fan-made screen-reading aid**, not affiliated with, endorsed by, or sponsored by miHoYo/HoYoverse. It reads on-screen pixels locally with Windows OCR, computes user-configurable artifact scores, and displays a click-through overlay. It does **not** modify game memory/files, inject code, or access the network. Since v1.2.3 there is an **opt-in, default-off auto lock/favorite** feature that, when explicitly enabled and a user-set score threshold is met, briefly moves the mouse and left-clicks the in-game lock/favorite icon after reading its current state; it sends input only when enabled and requires matching privilege level. Automated input may violate game terms and carries account risk; do not enable it unless you accept that risk.
 
 However, **using any third-party tool in a game may violate its terms and may put your account at risk**. You are solely responsible for deciding whether to use it and for complying with applicable laws and game terms. Scores are for reference only and may be inaccurate. The software is provided “AS IS” under the MIT License, without warranty of any kind; the authors are not liable for any loss or damage arising from its use. See [LICENSE](LICENSE).

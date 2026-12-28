@@ -26,6 +26,7 @@ internal static class UnitTests
         TestShortDetailPanelLayout();
         TestSubstatBlockAndBannerLayout();
         TestDetectorIgnoresBackground();
+        TestAutoActionPolicyAndDetector();
         TestCharacterParserAndLayout();
         TestOverlayStabilizer();
         TestRowRecoveryGeometry();
@@ -512,6 +513,108 @@ internal static class UnitTests
         Check("渲染器在 720p → 4K 的卡片尺寸下均可正常绘制", ok, detail);
     }
 
+    private static void TestAutoActionPolicyAndDetector()
+    {
+        // ---- policy: opt-in, separate inclusive thresholds, never toggle an active icon ----
+        var defaults = new AppSettings();
+        Check("自动操作默认关闭且两个阈值均为 40.0",
+            !defaults.AutoActionEnabled && !defaults.AutoLockEnabled && !defaults.AutoFavoriteEnabled &&
+            Math.Abs(defaults.AutoLockThreshold - 40.0) < 1e-9 && Math.Abs(defaults.AutoFavoriteThreshold - 40.0) < 1e-9);
+        Check("自动操作关闭时高分也不触发", !AutoActionPolicy.Qualifies(99.9, defaults));
+
+        // The user's example: lock at ≥ 30.0, favorite at ≥ 35.0 — independent!
+        var split = new AppSettings
+        {
+            AutoLockEnabled = true, AutoLockThreshold = 30.0,
+            AutoFavoriteEnabled = true, AutoFavoriteThreshold = 35.0,
+        };
+        Check("独立阈值：29.9 不触发任何操作；30.0 仅锁定达标；34.9 仅锁定达标；35.0 两者都达标",
+            !AutoActionPolicy.Qualifies(29.9, split) &&
+            AutoActionPolicy.Qualifies(30.0, split) && !AutoActionPolicy.FavoriteQualifies(34.9, split) &&
+            AutoActionPolicy.LockQualifies(34.9, split) &&
+            AutoActionPolicy.LockQualifies(35.0, split) && AutoActionPolicy.FavoriteQualifies(35.0, split));
+        Check("独立阈值：30.0 分只点锁定、不点收藏；34.9 分也只点锁定",
+            AutoActionPolicy.Decide(split, 30.0, locked: false, favorited: false) == new AutoActionDecision(true, false) &&
+            AutoActionPolicy.Decide(split, 34.9, locked: false, favorited: false) == new AutoActionDecision(true, false));
+        Check("独立阈值：35.0 分未锁未收藏 → 锁定与收藏各点一次",
+            AutoActionPolicy.Decide(split, 35.0, locked: false, favorited: false) == new AutoActionDecision(true, true));
+        Check("独立阈值：42.8 分已锁定未收藏 → 只点收藏；已收藏未锁定 → 只点锁定",
+            AutoActionPolicy.Decide(split, 42.8, locked: true, favorited: false) == new AutoActionDecision(false, true) &&
+            AutoActionPolicy.Decide(split, 42.8, locked: false, favorited: true) == new AutoActionDecision(true, false));
+        Check("独立阈值：42.8 分已锁定且已收藏 → 两个都不点",
+            !AutoActionPolicy.Decide(split, 42.8, locked: true, favorited: true).Any);
+        var favOnly = new AppSettings { AutoFavoriteEnabled = true, AutoFavoriteThreshold = 35.0 };
+        Check("仅开启自动收藏时不会去点锁定图标",
+            AutoActionPolicy.Decide(favOnly, 50.0, locked: false, favorited: false) == new AutoActionDecision(false, true));
+        var lockOnly = new AppSettings { AutoLockEnabled = true, AutoLockThreshold = 30.0 };
+        Check("仅开启自动锁定时不会去点收藏图标，即使尚未收藏",
+            AutoActionPolicy.Decide(lockOnly, 50.0, locked: false, favorited: false) == new AutoActionDecision(true, false));
+        Check("自动操作描述包含两个独立阈值",
+            AutoActionPolicy.Describe(split) == "锁定≥30.0 / 收藏≥35.0", AutoActionPolicy.Describe(split));
+
+        // ---- inventory icon geometry & state detection (synthetic 655-wide panel) ----
+        using var inv = new Bitmap(1100, 760, PixelFormat.Format24bppRgb);
+        var panel = new Rectangle(100, 100, 655, 500);
+        AutoActionGeometry.TryGetButtons(new Rectangle(0, 0, inv.Width, inv.Height), ArtifactScreenMode.Inventory,
+            panel, RectangleF.Empty, Array.Empty<SubstatReading>(),
+            out Point lockPt, out Point favPt, out _, out _);
+        using (var g = Graphics.FromImage(inv))
+        {
+            g.Clear(Color.FromArgb(30, 40, 60));
+            using var dark = new SolidBrush(Color.FromArgb(73, 83, 102));
+            using var light = new SolidBrush(Color.FromArgb(243, 239, 234));
+            g.FillRectangle(dark, lockPt.X - 28, lockPt.Y - 28, 56, 56);   // locked
+            g.FillRectangle(light, favPt.X - 28, favPt.Y - 28, 56, 56);   // not favorited
+        }
+        var mixed = AutoActionDetector.Detect(inv, ArtifactScreenMode.Inventory, panel, RectangleF.Empty, Array.Empty<SubstatReading>());
+        Check("图标检测（背包）：锁定激活/收藏未激活可区分，点击点位于两个按钮中心",
+            mixed != null && mixed.Locked && !mixed.Favorited &&
+            mixed.LockDarkFraction > 0.5 && mixed.FavoriteDarkFraction < 0.1 &&
+            mixed.LockClick == lockPt && mixed.FavoriteClick == favPt &&
+            lockPt.X < favPt.X && Math.Abs(lockPt.Y - favPt.Y) <= 1,
+            mixed == null ? "null" : $"lock={mixed.LockDarkFraction:0.00} fav={mixed.FavoriteDarkFraction:0.00} pts={mixed.LockClick}/{mixed.FavoriteClick}");
+
+        using (var g = Graphics.FromImage(inv))
+        {
+            using var dark = new SolidBrush(Color.FromArgb(73, 83, 102));
+            using var light = new SolidBrush(Color.FromArgb(243, 239, 234));
+            g.FillRectangle(dark, favPt.X - 28, favPt.Y - 28, 56, 56);      // now favorite also active
+            var bothActive = AutoActionDetector.Detect(inv, ArtifactScreenMode.Inventory, panel, RectangleF.Empty, Array.Empty<SubstatReading>());
+            Check("图标检测（背包）：已锁定且已收藏 → 两个状态都识别为激活（不会重复点击）",
+                bothActive != null && bothActive.Locked && bothActive.Favorited, $"{bothActive?.LockDarkFraction:0.00}/{bothActive?.FavoriteDarkFraction:0.00}");
+            g.FillRectangle(light, lockPt.X - 28, lockPt.Y - 28, 56, 56);
+            g.FillRectangle(light, favPt.X - 28, favPt.Y - 28, 56, 56);
+            var noneActive = AutoActionDetector.Detect(inv, ArtifactScreenMode.Inventory, panel, RectangleF.Empty, Array.Empty<SubstatReading>());
+            Check("图标检测（背包）：未锁定且未收藏 → 两个状态都识别为未激活",
+                noneActive != null && !noneActive.Locked && !noneActive.Favorited, $"{noneActive?.LockDarkFraction:0.00}/{noneActive?.FavoriteDarkFraction:0.00}");
+        }
+
+        // ---- character-page icon geometry & state detection (reference 2560×1600 layout) ----
+        var stats = new List<SubstatReading>
+        {
+            new() { Key = StatKey.CritRate, Label = "暴击率", Value = 8.9, HasPercent = true, Bounds = new RectangleF(1965, 471, 200, 30) },
+            new() { Key = StatKey.CritDamage, Label = "暴击伤害", Value = 26.4, HasPercent = true, Bounds = new RectangleF(1965, 516, 200, 30) },
+            new() { Key = StatKey.HpFlat, Label = "生命值", Value = 239, Bounds = new RectangleF(1965, 562, 200, 30) },
+            new() { Key = StatKey.DefPercent, Label = "防御力", Value = 7.3, HasPercent = true, Bounds = new RectangleF(1965, 607, 200, 30) },
+        };
+        var charBlock = new RectangleF(1965, 471, 290, 166);
+        using var charBmp = new Bitmap(2560, 1600, PixelFormat.Format24bppRgb);
+        AutoActionGeometry.TryGetButtons(new Rectangle(0, 0, 2560, 1600), ArtifactScreenMode.Character, Rectangle.Empty,
+            charBlock, stats, out Point cLock, out Point cFav, out _, out _);
+        using (var g = Graphics.FromImage(charBmp))
+        {
+            g.Clear(Color.FromArgb(22, 110, 150));
+            using var dark = new SolidBrush(Color.FromArgb(73, 83, 102));
+            g.FillRectangle(dark, cLock.X - 22, cLock.Y - 22, 44, 44);
+            g.FillRectangle(dark, cFav.X - 22, cFav.Y - 22, 44, 44);
+        }
+        var charState = AutoActionDetector.Detect(charBmp, ArtifactScreenMode.Character, Rectangle.Empty, charBlock, stats);
+        Check("图标检测（角色页）：按钮位置与真实参考帧校准误差 ≤6px 且两个激活状态可识别",
+            charState != null && charState.Locked && charState.Favorited &&
+            Math.Abs(cLock.X - 2406) <= 6 && Math.Abs(cFav.X - 2470) <= 6 && Math.Abs(cLock.Y - 250.5) <= 6,
+            $"{cLock}/{cFav} state={charState?.Locked}/{charState?.Favorited}");
+    }
+
     private static void TestCharacterParserAndLayout()
     {
         // OCR shape observed from the high-pass mask on the character screen.
@@ -922,6 +1025,25 @@ internal static class UnitTests
             store.Save(off);
             Check("数字颜色启用开关能持久化", !new SettingsStore(path).Current.ColorScoreByRange);
 
+            var withAuto = reloaded;
+            withAuto.AutoLockEnabled = true;
+            withAuto.AutoFavoriteEnabled = true;
+            withAuto.AutoLockThreshold = 30.04;
+            withAuto.AutoFavoriteThreshold = 35.06;
+            store.Save(withAuto);
+            var autoReloaded = new SettingsStore(path).Current;
+            Check("自动锁定/收藏开关与独立阈值能持久化（阈值规范为 1 位小数 30.0 / 35.1）",
+                autoReloaded.AutoLockEnabled && autoReloaded.AutoFavoriteEnabled &&
+                autoReloaded.AutoActionEnabled &&
+                Math.Abs(autoReloaded.AutoLockThreshold - 30.0) < 1e-9 &&
+                Math.Abs(autoReloaded.AutoFavoriteThreshold - 35.1) < 1e-9,
+                $"auto={autoReloaded.AutoLockEnabled}/{autoReloaded.AutoFavoriteEnabled} lock={autoReloaded.AutoLockThreshold} fav={autoReloaded.AutoFavoriteThreshold}");
+            var autoClone = autoReloaded.Clone();
+            autoClone.AutoLockEnabled = false;
+            autoClone.AutoFavoriteThreshold = 99.0;
+            Check("自动操作配置 Clone 为独立副本", autoReloaded.AutoLockEnabled &&
+                Math.Abs(autoReloaded.AutoFavoriteThreshold - 35.1) < 1e-9);
+
             // Legacy v1 settings had no colour fields at all: they must gain the
             // default bands rather than null / empty tiers.
             File.WriteAllText(path,
@@ -930,6 +1052,22 @@ internal static class UnitTests
             Check("旧版设置文件自动补默认数字颜色", legacy.Version >= 2 && legacy.ColorScoreByRange &&
                 legacy.ScoreColorTiers.Count == 4 &&
                 legacy.ScoreColorTiers.Select(t => t.Min).SequenceEqual(new[] { 0.0, 40.0, 50.0, 60.0 }));
+            Check("旧版设置文件自动补默认自动操作（关闭、两个阈值均为 40.0）",
+                legacy.Version >= 3 && !legacy.AutoLockEnabled && !legacy.AutoFavoriteEnabled &&
+                Math.Abs(legacy.AutoLockThreshold - 40.0) < 1e-9 &&
+                Math.Abs(legacy.AutoFavoriteThreshold - 40.0) < 1e-9);
+
+            // Legacy v2 settings had colours but no auto-action fields.
+            File.WriteAllText(path,
+                "{\"Version\":2,\"Weights\":{\"CritRate\":2.0,\"CritDamage\":1.0},\"ShowBreakdown\":true," +
+                "\"ColorScoreByRange\":true,\"ScoreColorTiers\":[{\"Min\":0.0,\"Color\":\"#D8E2F0\"}," +
+                "{\"Min\":40.0,\"Color\":\"#F6C878\"},{\"Min\":50.0,\"Color\":\"#FF9A4F\"},{\"Min\":60.0,\"Color\":\"#FF6B62\"}]}");
+            var legacy2 = new SettingsStore(path).Current;
+            Check("v1.2.2 的 v2 设置升级后自动操作保持关闭、颜色与阈值保留",
+                legacy2.Version >= 3 && !legacy2.AutoActionEnabled &&
+                Math.Abs(legacy2.AutoLockThreshold - 40.0) < 1e-9 &&
+                Math.Abs(legacy2.AutoFavoriteThreshold - 40.0) < 1e-9 && legacy2.ColorScoreByRange &&
+                legacy2.ScoreColorTiers[1].Color == "#F6C878");
 
             var odd = AppSettings.CreateDefault();
             odd.Weights["CritRate"] = -5;
@@ -942,6 +1080,10 @@ internal static class UnitTests
                 new() { Min = -2, Color = "#654321" },
                 new() { Min = 99999, Color = "oops" },
             };
+            odd.AutoLockEnabled = true;
+            odd.AutoFavoriteEnabled = true;
+            odd.AutoLockThreshold = 99999.5;
+            odd.AutoFavoriteThreshold = -5;
             store.Save(odd);
             var clamped = new SettingsStore(path).Current;
             Check("非法/缺失权重会被夹紧或补默认值", clamped.WeightMap[StatKey.CritRate] == 0 &&
@@ -951,6 +1093,11 @@ internal static class UnitTests
                 clamped.ScoreColorTiers[0].Color == "#D8E2F0" &&
                 clamped.ScoreColorTiers[1].Color == "#123456" &&
                 clamped.ScoreColorTiers[3].Color == "#FF6B62");
+            Check("非法自动操作阈值保存时分别夹紧到 0–9999",
+                Math.Abs(clamped.AutoLockThreshold - 9999.0) < 1e-9 &&
+                Math.Abs(clamped.AutoFavoriteThreshold - 0.0) < 1e-9 &&
+                clamped.AutoLockEnabled && clamped.AutoFavoriteEnabled,
+                $"lock={clamped.AutoLockThreshold} fav={clamped.AutoFavoriteThreshold}");
 
             File.WriteAllText(path, "{ this is not valid json");
             var recovered = new SettingsStore(path).Current;

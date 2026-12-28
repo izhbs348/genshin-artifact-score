@@ -15,7 +15,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        bool cliMode = args.Any(a => a is "--self-test" or "--analyze" or "--ocr-dump" or "--grab-screen" or "--help" or "-h" or "--version" or "--reset-settings" or "--ui-shot" or "--game-probe");
+        bool cliMode = args.Any(a => a is "--self-test" or "--analyze" or "--ocr-dump" or "--auto-state" or "--grab-screen" or "--help" or "-h" or "--version" or "--reset-settings" or "--ui-shot" or "--game-probe");
         if (cliMode) EnableCliOutput();
         try
         {
@@ -79,6 +79,10 @@ internal static class Program
             if (args.Any(a => a == "--ocr-dump"))
             {
                 return RunOcrDump(args).GetAwaiter().GetResult();
+            }
+            if (args.Any(a => a == "--auto-state"))
+            {
+                return RunAutoState(args).GetAwaiter().GetResult();
             }
             if (args.Any(a => a == "--grab-screen"))
             {
@@ -320,6 +324,14 @@ internal static class Program
                 dialog.Close();
                 PumpMessages(150);
             }
+            using (var dialog = new AutoActionForm(store))
+            {
+                dialog.Show();
+                PumpMessages(900);
+                CaptureWindow(dialog, Path.Combine(outDir, "screenshot-auto.png"));
+                dialog.Close();
+                PumpMessages(150);
+            }
 
             // Second pass: every weight is non-zero, showing how all substat types
             // contribute. This store is temporary and never touches user settings.
@@ -334,6 +346,10 @@ internal static class Program
             custom.Weights["AtkFlat"] = 0.1;
             custom.Weights["HpFlat"] = 0.02;
             custom.Weights["DefFlat"] = 0.05;
+            custom.AutoLockEnabled = true;
+            custom.AutoFavoriteEnabled = true;
+            custom.AutoLockThreshold = 30.0;
+            custom.AutoFavoriteThreshold = 35.0;
             store.Save(custom);
             using (var form = new MainForm(store, previewMode: true))
             {
@@ -356,6 +372,14 @@ internal static class Program
                 dialog.Show();
                 PumpMessages(900);
                 CaptureWindow(dialog, Path.Combine(outDir, "screenshot-colors-custom.png"));
+                dialog.Close();
+                PumpMessages(150);
+            }
+            using (var dialog = new AutoActionForm(store))
+            {
+                dialog.Show();
+                PumpMessages(900);
+                CaptureWindow(dialog, Path.Combine(outDir, "screenshot-auto-custom.png"));
                 dialog.Close();
                 PumpMessages(150);
             }
@@ -485,6 +509,48 @@ internal static class Program
             var lenient = SubstatFrameParser.ParseAllowTrailingProse(read.Lines);
             Console.WriteLine($"  lenient: valid={lenient.Valid} error={lenient.Error} stats={lenient.Stats.Count}");
         }
+        return 0;
+    }
+
+    /// <summary>
+    /// Developer diagnostic for the optional auto lock/favorite detector:
+    /// analyzes a frame, locates the two in-game icon buttons and prints their
+    /// current active/inactive state (no input is sent).
+    /// </summary>
+    private static async Task<int> RunAutoState(string[] args)
+    {
+        string? imagePath = GetArg(args, "--auto-state");
+        if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
+        {
+            Console.Error.WriteLine("找不到截图：" + imagePath);
+            return 2;
+        }
+        using var image = AnalysisPipeline.LoadAsArgb(imagePath);
+        using var ocr = SubstatOcr.TryCreate(out string ocrError);
+        if (ocr == null)
+        {
+            Console.Error.WriteLine(ocrError);
+            return 2;
+        }
+        var settings = new SettingsStore().Current;
+        var result = await AnalysisPipeline.AnalyzeAsync(image, ocr, settings.WeightMap);
+        Console.WriteLine($"image: {image.Width}x{image.Height} success={result.Success} mode={result.Mode} score={result.Score?.ScoreText ?? "-"}");
+        if (!result.Success || result.Score == null)
+        {
+            Console.Error.WriteLine("识别失败：" + result.Error);
+            return 1;
+        }
+        var stats = result.Score.Items.Select(i => i.Reading).ToList();
+        AutoActionVisualState? state = AutoActionDetector.Detect(image, result.Mode, result.Panel, result.SubstatBounds, stats);
+        if (state == null)
+        {
+            Console.Error.WriteLine("未找到锁定/收藏按钮（图标区域超出画面或面板几何异常）");
+            return 1;
+        }
+        Console.WriteLine($"lock: click={state.LockClick} sample={state.LockSample} dark={state.LockDarkFraction:0.00} → {(state.Locked ? "已锁定" : "未锁定")}");
+        Console.WriteLine($"fav : click={state.FavoriteClick} sample={state.FavoriteSample} dark={state.FavoriteDarkFraction:0.00} → {(state.Favorited ? "已收藏" : "未收藏")}");
+        var decision = AutoActionPolicy.Decide(settings, result.Score.RoundedTotal, state.Locked, state.Favorited);
+        Console.WriteLine($"settings: auto={settings.AutoActionEnabled} lock={settings.AutoLockEnabled}@{settings.AutoLockThreshold:0.0} fav={settings.AutoFavoriteEnabled}@{settings.AutoFavoriteThreshold:0.0} → wouldClickLock={decision.ClickLock} wouldClickFav={decision.ClickFavorite}");
         return 0;
     }
 
@@ -648,6 +714,8 @@ internal static class Program
         Console.WriteLine("      [--cycle] [--image <图片>] [--native] [--stretch] [--capture <输出.png>] [--exit-after <毫秒>]");
         Console.WriteLine("  GenshinArtifactScore.exe --analyze <截图.png> [--preview <输出.png>] [--json]");
         Console.WriteLine("  GenshinArtifactScore.exe --grab-screen <输出.png> 保存当前屏幕（不含助手自己的悬浮层，排查用）");
+        Console.WriteLine("  GenshinArtifactScore.exe --ocr-dump <截图.png> [--roi x,y,w,h] 输出 OCR 每行原文/坐标/解析状态（排查用）");
+        Console.WriteLine("  GenshinArtifactScore.exe --auto-state <截图.png> 输出锁定/收藏按钮位置与当前激活状态（不点击，排查用）");
         Console.WriteLine("  GenshinArtifactScore.exe --self-test [--verbose] [--preview-out <输出.png>] [--character-preview-out <输出.png>]");
         Console.WriteLine("  GenshinArtifactScore.exe --reset-settings 恢复默认计分权重");
         Console.WriteLine("  GenshinArtifactScore.exe --ui-shot <目录> 生成界面预览截图（开发/文档用）");

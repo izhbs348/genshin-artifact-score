@@ -54,6 +54,7 @@ public sealed class MainForm : Form
     private ContextMenuStrip? _trayMenu;
     private ToolStripMenuItem? _trayPauseItem;
     private ToolStripMenuItem? _trayOverlayItem;
+    private ToolStripMenuItem? _trayAutoItem;
     private Timer? _topMostTimer;
     private Timer? _elevationTimer;
     private Bitmap? _previewBadge;
@@ -467,6 +468,33 @@ public sealed class MainForm : Form
         }
     }
 
+    private void OpenAutoSettings()
+    {
+        if (_settingsOpen || _cleaningUp) return;
+        _settingsOpen = true;
+        try
+        {
+            using var dialog = new AutoActionForm(_store);
+            dialog.ShowDialog(this);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("打开自动锁定/收藏设置失败", ex);
+            MessageBox.Show(this, "打开自动锁定/收藏设置失败：" + ex.Message, AppPaths.DisplayName,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _settingsOpen = false;
+            if (!_cleaningUp && !IsDisposed)
+            {
+                Activate();
+                NativeMethods.SetForegroundWindow(Handle);
+                Invalidate();
+            }
+        }
+    }
+
     private void LaunchDemo()
     {
         try
@@ -655,6 +683,7 @@ public sealed class MainForm : Form
         _trayOverlayItem = CreateMenuItem("隐藏评分悬浮层", "Ctrl+Alt+H", ToggleOverlayAllowed);
         var settings = CreateMenuItem("计分规则…", null, () => { ShowMain(); OpenSettings(); });
         var colors = CreateMenuItem("数字颜色…", null, () => { ShowMain(); OpenColorSettings(); });
+        _trayAutoItem = CreateMenuItem("自动锁定 / 收藏…", null, () => { ShowMain(); OpenAutoSettings(); });
         var demo = CreateMenuItem("演示模式", null, LaunchDemo);
         var logs = CreateMenuItem("打开日志目录", null, OpenLogFolder);
         var exit = CreateMenuItem("退出", null, ExitApplication);
@@ -664,6 +693,7 @@ public sealed class MainForm : Form
         _trayMenu.Items.Add(_trayOverlayItem);
         _trayMenu.Items.Add(settings);
         _trayMenu.Items.Add(colors);
+        _trayMenu.Items.Add(_trayAutoItem);
         _trayMenu.Items.Add(demo);
         _trayMenu.Items.Add(new ToolStripSeparator());
         _trayMenu.Items.Add(logs);
@@ -701,6 +731,8 @@ public sealed class MainForm : Form
             _trayPauseItem.Text = IsPausedNow ? "继续监控" : "暂停监控";
         if (_trayOverlayItem != null)
             _trayOverlayItem.Text = _overlayAllowed ? "隐藏评分悬浮层" : "显示评分悬浮层";
+        if (_trayAutoItem != null)
+            _trayAutoItem.Text = "自动锁定 / 收藏…（" + AutoActionPolicy.Describe(_store.Current) + "）";
     }
 
     private void RegisterHotKeys()
@@ -988,7 +1020,7 @@ public sealed class MainForm : Form
             UiTheme.DrawText(g, formula, F(12.2f, true), UiTheme.GoldBright,
                 ToPhysical(new RectangleF(300, 386, 288, 23)), StringAlignment.Far);
         }
-        UiTheme.DrawText(g, "点击「计分规则」调整词条权重与数字颜色；填 0 即不计分。", F(10f), UiTheme.TextDim,
+        UiTheme.DrawText(g, "「计分规则」可调权重、颜色与自动锁定/收藏；填 0 即不计分。", F(10f), UiTheme.TextDim,
             ToPhysical(new RectangleF(272, 410, 316, 20)));
     }
 
@@ -1208,7 +1240,10 @@ public sealed class MainForm : Form
             : "全局热键被占用 · 请使用托盘菜单操作";
         UiTheme.DrawText(g, left, F(10f), UiTheme.TextDim,
             ToPhysical(new RectangleF(28, 616, 468, 22)));
-        UiTheme.DrawText(g, $"v{AppPaths.Version} · 仅读屏，不修改游戏", F(9.8f), UiTheme.TextDim,
+        string footer = _store.Current.AutoActionEnabled
+            ? $"v{AppPaths.Version} · 自动锁定/收藏已开启"
+            : $"v{AppPaths.Version} · 仅读屏 · 自动操作关闭";
+        UiTheme.DrawText(g, footer, F(9.8f), UiTheme.TextDim,
             ToPhysical(new RectangleF(452, 616, 160, 22)), StringAlignment.Far);
     }
 

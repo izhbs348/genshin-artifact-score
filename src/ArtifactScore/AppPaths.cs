@@ -6,7 +6,7 @@ public static class AppPaths
 {
     public const string AppName = "GenshinArtifactScore";
     public const string DisplayName = "原神圣遗物评分助手";
-    public const string Version = "1.2.2";
+    public const string Version = "1.2.3";
     public const string InstanceMutexName = @"Local\GenshinArtifactScore.Main";
     public const string ActivateEventName = @"Local\GenshinArtifactScore.Activate";
 
@@ -20,6 +20,16 @@ public static class AppPaths
     private static string ResolveDataDir()
     {
         var candidates = new List<string>();
+        try
+        {
+            // Optional portable/test data directory override (e.g. GAS_DATA_DIR=D:\gas-data).
+            string? overrideDir = Environment.GetEnvironmentVariable("GAS_DATA_DIR");
+            if (!string.IsNullOrWhiteSpace(overrideDir))
+                candidates.Add(Path.GetFullPath(overrideDir));
+        }
+        catch
+        {
+        }
         try
         {
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
