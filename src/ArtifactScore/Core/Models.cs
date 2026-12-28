@@ -101,6 +101,8 @@ public sealed class ScoreResult
     public IReadOnlyList<ScoredSubstat> Items { get; init; } = Array.Empty<ScoredSubstat>();
     public double Total { get; init; }
     public bool UsesNonCritWeights { get; init; }
+    /// <summary>True when at least one substat has a positive configured weight (regardless of what was recognised).</summary>
+    public bool HasPositiveWeight { get; init; }
 
     public double RoundedTotal => Math.Round(Total, 1, MidpointRounding.AwayFromZero);
     public string ScoreText => RoundedTotal.ToString("0.0", CultureInfo.InvariantCulture);

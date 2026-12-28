@@ -23,12 +23,16 @@ public static class OverlayLayout
         if (safeLeft > cardLeft) cardLeft = safeLeft;
 
         int cardRight = panel.Right - (int)Math.Round(ArtifactGeometry.CardRightMargin * pw);
-        int cardTop = panel.Top + (int)Math.Round(ArtifactGeometry.CardTop * ph);
-        int cardHeight = (int)Math.Round(ArtifactGeometry.CardHeight * ph);
+        int cardTop = panel.Top + (int)Math.Round(ArtifactGeometry.CardTopFromWidth * pw);
+        int cardHeight = (int)Math.Round(ArtifactGeometry.CardHeightFromWidth * pw);
         int cardWidth = cardRight - cardLeft;
 
         if (cardWidth < Math.Max(40, (int)Math.Round(0.22 * pw)) || cardHeight < 48)
             return null;
+        // Never let the card run past the panel on unusually short panels.
+        int maxHeight = panel.Bottom - cardTop - 4;
+        if (maxHeight < 48) return null;
+        if (cardHeight > maxHeight) cardHeight = maxHeight;
 
         var card = new Rectangle(cardLeft, cardTop, cardWidth, cardHeight);
         int shadowPad = Math.Max(3, (int)Math.Round(cardWidth * 0.032));

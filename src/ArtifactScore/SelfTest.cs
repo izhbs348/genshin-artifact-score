@@ -186,8 +186,59 @@ public static class SelfTest
             }
         }
 
+        // v1.2.1 short-detail-panel regression using real OCR: shorten the cream
+        // panel by 72 px (like a shorter set description) while keeping the same
+        // substat rows. Before the fix the width-agnostic ROI cut row 4, losing
+        // 生命值+4.7% and shrinking the card to 206×194. Now all 4 rows, the
+        // 38.8 score and the 206×211 card must survive.
+        int shortPanelChecks = 0;
+        try
+        {
+            using var baseImage = AnalysisPipeline.LoadAsArgb(referencePath);
+            var baseResult = await AnalysisPipeline.AnalyzeAsync(baseImage, ocr, weights);
+            if (baseResult.Success && baseResult.Placement != null)
+            {
+                using var shortImage = new Bitmap(baseImage.Width, baseImage.Height, PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(shortImage))
+                {
+                    g.DrawImage(baseImage, 0, 0);
+                    int y0 = baseResult.Panel.Bottom - 72;
+                    using var fill = new SolidBrush(Color.FromArgb(17, 24, 37));
+                    g.FillRectangle(fill, baseResult.Panel.Left, y0, baseImage.Width - baseResult.Panel.Left, baseImage.Height - y0);
+                }
+                shortPanelChecks = 1;
+                var rr = await AnalysisPipeline.AnalyzeAsync(shortImage, ocr, weights);
+                bool ok = rr.Success && rr.Mode == ArtifactScreenMode.Inventory &&
+                          rr.Panel.Height >= 820 && rr.Panel.Height <= 840 &&
+                          rr.Score != null && rr.Score.Items.Count == 4 &&
+                          Math.Abs(rr.Score.RoundedTotal - 38.8) < 0.001 &&
+                          rr.Placement != null && rr.Placement.Card.Width == 206 && rr.Placement.Card.Height == 211;
+                if (ok) passed++;
+                else
+                {
+                    failed++;
+                    failures.Add($"短面板回归：success={rr.Success}, panelH={rr.Panel.Height}, stats={rr.Score?.Items.Count}, " +
+                                 $"score={rr.Score?.ScoreText}, card={(rr.Placement == null ? "null" : rr.Placement.Card.ToString())}");
+                }
+                Console.WriteLine($"{(ok ? "PASS" : "FAIL")} short-panel-829 · 短详情面板仍读全 4 条词条 · " +
+                                  $"面板高 {rr.Panel.Height} · 得分 {rr.Score?.ScoreText} · 卡片 {(rr.Placement == null ? "null" : rr.Placement.Card.ToString())}");
+            }
+            else
+            {
+                failed++;
+                failures.Add("短面板回归：参考图基准识别失败");
+                shortPanelChecks = 1;
+            }
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            failures.Add("短面板回归异常：" + ex.Message);
+            shortPanelChecks = 1;
+        }
+
         Console.WriteLine();
-        Console.WriteLine($"总计：{passed} 通过 / {failed} 失败（含单元测试、{cases.Count} 个分辨率来源与 {recoveryChecks} 项缺行恢复回归）");
+        Console.WriteLine($"总计：{passed} 通过 / {failed} 失败（含单元测试、{cases.Count} 个分辨率来源、{recoveryChecks} 项缺行恢复与 {shortPanelChecks} 项短面板回归）");
         if (failed > 0)
         {
             Console.WriteLine("失败明细：");

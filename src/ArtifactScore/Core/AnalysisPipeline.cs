@@ -58,16 +58,48 @@ public static class AnalysisPipeline
         if (panel != null)
         {
             var roi = ArtifactGeometry.SubstatRoi(panel.Value);
+            FrameParseResult? bestParsed = null;
+            OcrReadResult? bestRead = null;
+            string bestInput = "";
             foreach (double scale in new[] { ArtifactGeometry.OcrUpscale, ArtifactGeometry.OcrFallbackUpscale })
             {
                 var read = await ocr.ReadStatsAsync(image, panel.Value, scale, ct);
                 ocrMs += read.OcrMs;
                 var parsed = SubstatFrameParser.Parse(read.Lines);
+                if (!parsed.Valid && read.Lines.Count > 4)
+                {
+                    // The wider width-anchored ROI can include the green set name
+                    // below row 4 on some layouts; ignore only trailing prose
+                    // lines that carry no stat label. Malformed stat lines still fail.
+                    var lenient = SubstatFrameParser.ParseAllowTrailingProse(read.Lines);
+                    if (lenient.Valid) parsed = lenient;
+                }
                 lastOcr = read;
                 lastParsed = parsed;
                 lastInput = $"{read.InputWidth}x{read.InputHeight} @ {scale:0.0}x";
-                if (parsed.Valid) break;
-                parseErrors.Add($"{scale:0.0}x: {parsed.Error}");
+                if (parsed.Valid)
+                {
+                    // v1.2.1: a 3-row result can be a clipped/omitted 4th row (e.g.
+                    // a shorter detail panel or a transient OCR miss). Try the
+                    // fallback scale too and keep the valid result with more rows.
+                    if (bestParsed == null || parsed.Stats.Count > bestParsed.Stats.Count)
+                    {
+                        bestParsed = parsed;
+                        bestRead = read;
+                        bestInput = lastInput;
+                    }
+                    if (bestParsed.Stats.Count >= 4) break;
+                }
+                else
+                {
+                    parseErrors.Add($"{scale:0.0}x: {parsed.Error}");
+                }
+            }
+            if (bestParsed != null)
+            {
+                lastParsed = bestParsed;
+                lastOcr = bestRead;
+                lastInput = bestInput;
             }
 
             if (lastParsed != null && lastParsed.Valid)

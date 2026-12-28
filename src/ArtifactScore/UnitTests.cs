@@ -23,6 +23,7 @@ internal static class UnitTests
         TestCustomAndFlatWeights();
         TestBreakdownRows();
         TestLayoutSafety();
+        TestShortDetailPanelLayout();
         TestCharacterParserAndLayout();
         TestOverlayStabilizer();
         TestRowRecoveryGeometry();
@@ -141,6 +142,41 @@ internal static class UnitTests
             Line("· 暴 击 率 + 3.9 ％", 30),
         });
         Check("重复词条会被拒绝", !duplicate.Valid, duplicate.Error);
+
+        // v1.2.1: the width-anchored detail ROI may include the green set name
+        // right below row 4. Only trailing prose without a stat label is ignored;
+        // malformed/duplicate stat rows still fail.
+        var withSetName = new[]
+        {
+            Line("· 暴 击 伤 害 + 13.2 ％", 0),
+            Line("· 元 素 充 能 效 率 + 6.5 ％", 30),
+            Line("· 暴 击 率 + 12.8 ％", 60),
+            Line("· 生 命 值 + 4.7 ％", 90),
+            Line("深 廊 终 曲 ：", 120),
+        };
+        var lenient4 = SubstatFrameParser.ParseAllowTrailingProse(withSetName);
+        Check("详情页 ROI 带入套装名时忽略尾部说明并保留 4 条词条",
+            !SubstatFrameParser.Parse(withSetName).Valid && lenient4.Valid && lenient4.Stats.Count == 4);
+        var threeWithName = SubstatFrameParser.ParseAllowTrailingProse(new[]
+        {
+            Line("· 攻 击 力 + 18", 0),
+            Line("· 生 命 值 + 4.7 ％", 30),
+            Line("· 元 素 充 能 效 率 + 11 ％", 60),
+            Line("炉 火 融 炼 之 心 ：", 90),
+            Line("2 件 套 ： 攻 击 力 提 高 18 ％", 120),
+        });
+        Check("尾部套装说明不会被误当作词条", threeWithName.Valid && threeWithName.Stats.Count == 3 &&
+            threeWithName.Stats.Select(s => s.Key).SequenceEqual(new[] { StatKey.AtkFlat, StatKey.HpPercent, StatKey.EnergyRecharge }) &&
+            Math.Abs(threeWithName.Stats[0].Value - 18) < 0.001, $"count={threeWithName.Stats.Count}");
+        var malformedTrailing = SubstatFrameParser.ParseAllowTrailingProse(new[]
+        {
+            Line("· 暴 击 伤 害 + 13.2 ％", 0),
+            Line("· 元 素 充 能 效 率 + 6.5 ％", 30),
+            Line("· 暴 击 率 + 12.8 ％", 60),
+            Line("· 暴 击 伤 害 + 132 ％", 90),
+            Line("深 廊 终 曲 ：", 120),
+        });
+        Check("尾部宽容解析不会掩盖损坏/越界的词条行", !malformedTrailing.Valid, malformedTrailing.Error);
     }
 
     private static void TestDefaultScoring()
@@ -220,6 +256,43 @@ internal static class UnitTests
         foreach (var key in zero.Keys.ToList()) zero[key] = 0;
         var zeroVisual = OverlayVisual.FromScore(Scoring.Compute(SampleArtifact.ReferenceStats(), zero), true, 4);
         Check("全部权重为 0 时给出明确提示", zeroVisual.Rows.Count == 0 && zeroVisual.Caption.Contains("未设置"));
+
+        // v1.2.1: the "未设置计分权重" caption must not appear when the user has
+        // crit weights configured but the recognised rows are all non-crit
+        // (e.g. the crit row was missed / the artifact really has only non-crit stats).
+        var onlyNonCrit = new List<SubstatReading>
+        {
+            new() { Key = StatKey.AtkFlat, Label = "攻击力", Value = 18, HasPercent = false },
+            new() { Key = StatKey.HpPercent, Label = "生命值", Value = 4.7, HasPercent = true },
+            new() { Key = StatKey.EnergyRecharge, Label = "元素充能效率", Value = 11.0, HasPercent = true },
+        };
+        var nonCritScore = Scoring.Compute(onlyNonCrit, ScoringDefaults.Weights);
+        var nonCritVisual = OverlayVisual.FromScore(nonCritScore, true, 4);
+        Check("已设置权重但识别词条均不计分时不误报未设置权重",
+            nonCritScore.HasPositiveWeight && nonCritScore.UsesNonCritWeights == false &&
+            nonCritVisual.Rows.Count == 0 && nonCritVisual.Caption == "已识别词条均不计分",
+            nonCritVisual.Caption);
+        Check("全部权重为 0 时 HasPositiveWeight=false",
+            !Scoring.Compute(SampleArtifact.ReferenceStats(), zero).HasPositiveWeight);
+
+        // v1.2.1 regression from the user's screenshot: 4-star-row artifact
+        // (ATK 18 / HP% 4.7 / ER 11.0 / Crit DMG 28.0) lost its 4th row and
+        // scored 0.0 with a wrong "未设置计分权重" caption. With all four rows
+        // parsed, default crit weights must yield 28.0 and a Crit DMG breakdown.
+        var userCase = new List<SubstatReading>
+        {
+            new() { Key = StatKey.AtkFlat, Label = "攻击力", Value = 18, HasPercent = false },
+            new() { Key = StatKey.HpPercent, Label = "生命值", Value = 4.7, HasPercent = true },
+            new() { Key = StatKey.EnergyRecharge, Label = "元素充能效率", Value = 11.0, HasPercent = true },
+            new() { Key = StatKey.CritDamage, Label = "暴击伤害", Value = 28.0, HasPercent = true },
+        };
+        var userScore = Scoring.Compute(userCase, ScoringDefaults.Weights);
+        var userVisual = OverlayVisual.FromScore(userScore, true, 4);
+        Check("用户截图同款四词条（补回暴伤28.0%）默认得分=28.0且显示暴伤明细",
+            userScore.ScoreText == "28.0" && userVisual.Rows.Count == 1 &&
+            userVisual.Rows[0].FullLabel == "暴击伤害" && userVisual.Rows[0].PointsText == "28.0" &&
+            string.IsNullOrEmpty(userVisual.Caption),
+            $"score={userScore.ScoreText} rows={userVisual.Rows.Count} caption={userVisual.Caption}");
     }
 
     private static void TestLayoutSafety()
@@ -227,6 +300,8 @@ internal static class UnitTests
         var panels = new[]
         {
             new Rectangle(0, 0, 656, 902),       // 16:10 2560
+            new Rectangle(0, 0, 655, 829),       // real shorter detail panel (shorter set text)
+            new Rectangle(0, 0, 656, 880),       // intermediate real panel height
             new Rectangle(320, 260, 442, 608),   // 16:9 1080 fit
             new Rectangle(320, 260, 295, 406),   // 16:9 720 fit
             new Rectangle(0, 0, 887, 1218),      // 16:9 4K fit
@@ -247,7 +322,8 @@ internal static class UnitTests
             var c = placement.Card;
             bool safe = c.Left > textRight && c.Left >= p.Left + 0.64 * p.Width &&
                         c.Right <= p.Right && c.Top >= p.Top + 0.09 * p.Height &&
-                        c.Bottom <= p.Top + 0.34 * p.Height && c.Width >= 80;
+                        c.Bottom <= p.Bottom &&
+                        c.Bottom <= p.Top + Math.Max(0.34 * p.Height, 0.48 * p.Width) && c.Width >= 80;
             if (!safe)
             {
                 ok = false;
@@ -255,6 +331,34 @@ internal static class UnitTests
             }
         }
         Check("不同纵横比下面板安全区布局不压字、不越界", ok, detail);
+    }
+
+    private static void TestShortDetailPanelLayout()
+    {
+        // Real 5-star detail panels vary in height (829–901 px at 2560×1600)
+        // because the set description length differs, while the substat rows
+        // stay at the same y positions. v1.2.1 anchors the ROI bottom and the
+        // card vertically to panel WIDTH so row 4 is never clipped and the card
+        // stays 206×211 for every artifact.
+        var tall = new Rectangle(1744, 538, 655, 901);
+        var shortPanel = new Rectangle(1744, 538, 655, 829);
+        var roiTall = ArtifactGeometry.SubstatRoi(tall);
+        var roiShort = ArtifactGeometry.SubstatRoi(shortPanel);
+        Check("短详情面板 ROI 与高面板同底，仍完整覆盖第 4 行（y≈799–832）",
+            roiShort.Bottom == roiTall.Bottom && roiShort.Bottom >= 848 && roiShort.Bottom <= 856 &&
+            roiShort.Top <= 630,
+            $"tall={roiTall} short={roiShort}");
+
+        var tallCard = OverlayLayout.Compute(tall, 2110f);
+        var shortCard = OverlayLayout.Compute(shortPanel, 2110f);
+        Check("短详情面板卡片仍为 206×211，位置与高面板一致",
+            tallCard != null && shortCard != null && shortCard.Card == tallCard.Card &&
+            shortCard.Card.Width == 206 && shortCard.Card.Height == 211,
+            shortCard == null ? "null" : $"{shortCard.Card}");
+        Check("短详情面板卡片不压词条、不超出面板且仍位于词条右侧",
+            shortCard != null && shortCard.Card.Left > 2110 && shortCard.Card.Bottom <= shortPanel.Bottom &&
+            shortCard.Card.Top < 642 && shortCard.Card.Top >= 538 + 80,
+            shortCard == null ? "null" : $"{shortCard.Card}");
     }
 
     private static void TestRendererSizes()

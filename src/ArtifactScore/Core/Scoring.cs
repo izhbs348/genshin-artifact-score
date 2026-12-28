@@ -58,7 +58,23 @@ public static class Scoring
             }
         }
 
-        return new ScoreResult { Items = items, Total = total, UsesNonCritWeights = nonCrit };
+        bool hasPositiveWeight = false;
+        foreach (var pair in weights)
+        {
+            if (!double.IsNaN(pair.Value) && !double.IsInfinity(pair.Value) && pair.Value > 0.000001)
+            {
+                hasPositiveWeight = true;
+                break;
+            }
+        }
+
+        return new ScoreResult
+        {
+            Items = items,
+            Total = total,
+            UsesNonCritWeights = nonCrit,
+            HasPositiveWeight = hasPositiveWeight,
+        };
     }
 
     public static string FormatPoints(double points) =>
@@ -93,7 +109,11 @@ public sealed class OverlayVisual
             var contributors = score.Items.Where(i => i.Counts).OrderByDescending(i => i.Points).ToList();
             if (contributors.Count == 0)
             {
-                caption = "未设置计分权重";
+                // v1.2.1: "未设置计分权重" was misleading when weights ARE set but
+                // the recognised rows simply produce no points (e.g. the last
+                // row with the only crit stat was missed). Only say that when all
+                // configured weights really are zero.
+                caption = score.HasPositiveWeight ? "已识别词条均不计分" : "未设置计分权重";
             }
             else if (contributors.Count <= maxRows)
             {
