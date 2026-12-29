@@ -15,7 +15,7 @@ public static class SelfTest
         "元素充能效率+6.5%",
         "暴击率+12.8%",
         "生命值+4.7%",
-    }, 38.8);
+    }, 40.4);
 
     private static readonly Expected CharacterExpected = new(new[]
     {
@@ -190,7 +190,7 @@ public static class SelfTest
         // panel by 72 px (like a shorter set description) while keeping the same
         // substat rows. Before the fix the width-agnostic ROI cut row 4, losing
         // 生命值+4.7% and shrinking the card to 206×194. Now all 4 rows, the
-        // 38.8 score and the 206×211 card must survive.
+        // 40.4 score (v1.2.4 defaults) and the 206×211 card must survive.
         int shortPanelChecks = 0;
         try
         {
@@ -211,7 +211,7 @@ public static class SelfTest
                 bool ok = rr.Success && rr.Mode == ArtifactScreenMode.Inventory &&
                           rr.Panel.Height >= 820 && rr.Panel.Height <= 840 &&
                           rr.Score != null && rr.Score.Items.Count == 4 &&
-                          Math.Abs(rr.Score.RoundedTotal - 38.8) < 0.001 &&
+                          Math.Abs(rr.Score.RoundedTotal - 40.4) < 0.001 &&
                           rr.Placement != null && rr.Placement.Card.Width == 206 && rr.Placement.Card.Height == 211;
                 if (ok) passed++;
                 else

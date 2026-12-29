@@ -4,7 +4,7 @@ namespace ArtifactScore.Core;
 
 public static class SampleArtifact
 {
-    /// <summary>The substats visible in the supplied reference screenshot (38.8 points).</summary>
+    /// <summary>The substats visible in the supplied reference screenshot (40.4 points with v1.2.4 defaults).</summary>
     public static IReadOnlyList<SubstatReading> ReferenceStats() => new[]
     {
         new SubstatReading { Key = StatKey.CritDamage, Label = "暴击伤害", Value = 13.2, HasPercent = true, NormalizedText = "暴击伤害+13.2%" },

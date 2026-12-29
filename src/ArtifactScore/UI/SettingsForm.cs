@@ -487,9 +487,9 @@ public sealed class SettingsForm : Form
         UiTheme.FillRound(g, intro, 12f * _scale, Color.FromArgb(242, 23, 34, 51));
         UiTheme.StrokeRound(g, intro, 12f * _scale, Color.FromArgb(190, 62, 79, 104), Math.Max(1f, _scale));
         UiTheme.FillRound(g, ToPhysical(new RectangleF(24, 82, 3.5f, 40)), 1.8f * _scale, UiTheme.Gold);
-        UiTheme.DrawText(g, "默认按双暴评分：0.1% 暴击率 = 0.2 分，0.1% 暴击伤害 = 0.1 分。",
-            UiTheme.Font(12f * _scale, true), UiTheme.GoldBright, ToPhysical(new RectangleF(40, 78, 600, 23)));
-        UiTheme.DrawText(g, "等价于暴击率 2.0 / 1%、暴击伤害 1.0 / 1%。所有词条都可自由调整；填 0 表示不计分。",
+        UiTheme.DrawText(g, "默认评分：暴击率×2、暴伤×1、充能×0.25、攻击%×0.5、精通×0.25、攻击(数值)×0.05。",
+            UiTheme.Font(11.5f * _scale, true), UiTheme.GoldBright, ToPhysical(new RectangleF(40, 78, 600, 23)));
+        UiTheme.DrawText(g, "所有词条可自由调整；填 0 表示不计分。默认数字颜色区间：0 / 35 / 40 / 45 分。",
             UiTheme.Font(10.5f * _scale), UiTheme.TextSecondary, ToPhysical(new RectangleF(40, 101, 600, 21)));
 
         // Group titles

@@ -449,7 +449,7 @@ public sealed class AutoActionForm : Form
         UiTheme.FillRound(g, r, 12f * _scale, Color.FromArgb(242, 22, 31, 46));
         UiTheme.StrokeRound(g, r, 12f * _scale, UiTheme.BorderSoft, Math.Max(1f, _scale));
         UiTheme.FillRound(g, ToPhysical(new RectangleF(24, 316, 3.5f, 50)), 1.8f * _scale, UiTheme.GoldSoft);
-        UiTheme.DrawText(g, "只在原神前台、识别稳定且分数达到对应阈值时执行；同一件圣遗物只处理一次。",
+        UiTheme.DrawText(g, "仅在背包圣遗物详情页执行；需原神在前台、识别稳定且分数达到对应阈值。",
             UiTheme.Font(10f * _scale), UiTheme.TextSecondary, ToPhysical(new RectangleF(40, 312, 600, 18)));
         UiTheme.DrawText(g, "需要本工具以管理员身份运行；执行时会短暂移动鼠标并点击游戏内按钮。",
             UiTheme.Font(10f * _scale), UiTheme.TextSecondary, ToPhysical(new RectangleF(40, 331, 600, 18)));

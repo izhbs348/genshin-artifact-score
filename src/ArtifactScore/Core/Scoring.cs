@@ -5,14 +5,20 @@ namespace ArtifactScore.Core;
 
 public static class ScoringDefaults
 {
+    // v1.2.4: defaults now mirror the weights the author settled on after
+    // testing with the first game account (double-crit core + ER / ATK% /
+    // elemental mastery / flat ATK). Existing settings files keep their own
+    // saved values; this only changes new installations, --reset-settings and
+    // values filled in for missing keys. Optional auto lock/favorite remain
+    // OFF by default.
     public static readonly IReadOnlyDictionary<StatKey, double> Weights = new Dictionary<StatKey, double>
     {
         [StatKey.CritRate] = 2.0,
         [StatKey.CritDamage] = 1.0,
-        [StatKey.EnergyRecharge] = 0.0,
-        [StatKey.ElementalMastery] = 0.0,
-        [StatKey.AtkPercent] = 0.0,
-        [StatKey.AtkFlat] = 0.0,
+        [StatKey.EnergyRecharge] = 0.25,
+        [StatKey.ElementalMastery] = 0.25,
+        [StatKey.AtkPercent] = 0.5,
+        [StatKey.AtkFlat] = 0.05,
         [StatKey.HpPercent] = 0.0,
         [StatKey.HpFlat] = 0.0,
         [StatKey.DefPercent] = 0.0,

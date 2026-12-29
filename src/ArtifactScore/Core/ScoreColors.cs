@@ -25,7 +25,9 @@ public static class ScoreColorPalette
     public const double MaxThreshold = 9999.0;
     public const string DefaultGoldHex = "#F6C878";
 
-    public static readonly IReadOnlyList<double> DefaultThresholds = new[] { 0.0, 40.0, 50.0, 60.0 };
+    // v1.2.4: default bands now match the first-account test settings
+    // (0 / 35 / 40 / 45); the four base colours are unchanged.
+    public static readonly IReadOnlyList<double> DefaultThresholds = new[] { 0.0, 35.0, 40.0, 45.0 };
     public static readonly IReadOnlyList<string> DefaultColors = new[] { "#D8E2F0", "#F6C878", "#FF9A4F", "#FF6B62" };
 
     /// <summary>Display labels used by the settings dialog and docs.</summary>

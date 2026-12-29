@@ -21,7 +21,32 @@ public static class PanelDetector
     // with the cream body. That inflated the detected width from 655 to ~838 px
     // (moving/resizing the overlay card) and sometimes broke the aspect filter,
     // causing "未检测到圣遗物详情面板". Real UI pixels sit well inside 0.010.
+    //
+    // v1.2.4: chroma alone is still not enough for bright misty beige scenes
+    // (e.g. a different account's inventory background). Pixels like
+    // (200,193,180) are only ~0.004 from the reference chroma but are ~60 RGB
+    // away from the cream panel, and they merged with the panel into a
+    // ~892×900 component (aspect 0.99 → rejected → false "no panel" and a
+    // character-page fallback with a misplaced card). Therefore the first pass
+    // now also requires absolute RGB closeness to the real panel colour. If
+    // that strict pass finds no panel (dimmed / colour-shifted / HDR captures),
+    // we fall back to the old chroma-only mask and then to near-white, exactly
+    // as before.
     private const double CreamTolerance = 0.010;
+    private const int RefR8 = 236;
+    private const int RefG8 = 229;
+    private const int RefB8 = 216;
+    private const double CreamRgbTolerance = 32.0;
+
+    private enum MaskMode
+    {
+        /// <summary>Preferred: exact cream hue + close absolute RGB to #ECE5D8.</summary>
+        StrictCream,
+        /// <summary>Legacy chroma-only mask for tinted / dimmed UI.</summary>
+        Cream,
+        /// <summary>Legacy chroma-only mask plus near-white fallback for overexposure.</summary>
+        CreamOrNearWhite,
+    }
 
     private readonly struct Component
     {
@@ -54,17 +79,19 @@ public static class PanelDetector
             g.DrawImage(screenshot, new Rectangle(0, 0, tw, th), 0, 0, screenshot.Width, screenshot.Height, GraphicsUnit.Pixel);
         }
 
-        bool usedNearWhite = false;
-        byte[] mask = BuildMask(thumb, includeNearWhite: false);
-        Component? best = PickBest(mask, tw, th);
-        if (best == null)
+        Component? best = null;
+        MaskMode mode = MaskMode.StrictCream;
+        foreach (MaskMode candidateMode in new[]
+                 {
+                     MaskMode.StrictCream, MaskMode.Cream, MaskMode.CreamOrNearWhite,
+                 })
         {
-            // Overexposed / HDR-tone-mapped cream can become near white. Only
-            // take that fallback pass when the strict cream pass found nothing,
-            // so a bright neutral background can never merge with a normal panel.
-            usedNearWhite = true;
-            mask = BuildMask(thumb, includeNearWhite: true);
-            best = PickBest(mask, tw, th);
+            byte[] candidateMask = BuildMask(thumb, candidateMode);
+            Component? candidate = PickBest(candidateMask, tw, th);
+            if (candidate == null) continue;
+            best = candidate;
+            mode = candidateMode;
+            break;
         }
         if (best == null) return null;
 
@@ -94,7 +121,7 @@ public static class PanelDetector
             g.DrawImage(screenshot, new Rectangle(0, 0, crop.Width, crop.Height), lx, ly, cropW, cropH, GraphicsUnit.Pixel);
         }
 
-        byte[] fullMask = BuildMask(crop, usedNearWhite);
+        byte[] fullMask = BuildMask(crop, mode);
         var fullComponents = FindComponents(fullMask, crop.Width, crop.Height, Math.Max(64, (int)(crop.Width * (double)crop.Height * 0.015)));
         Component? refined = null;
         foreach (var c in fullComponents)
@@ -141,8 +168,10 @@ public static class PanelDetector
         return best;
     }
 
-    private static byte[] BuildMask(Bitmap bmp, bool includeNearWhite)
+    private static byte[] BuildMask(Bitmap bmp, MaskMode mode)
     {
+        bool includeNearWhite = mode == MaskMode.CreamOrNearWhite;
+        bool requireRgbClose = mode == MaskMode.StrictCream;
         int w = bmp.Width, h = bmp.Height;
         byte[] mask = new byte[w * h];
         BitmapData data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
@@ -170,6 +199,18 @@ public static class PanelDetector
                             double dg = g / (double)sum - RefG;
                             double db = b / (double)sum - RefB;
                             cream = dr * dr + dg * dg + db * db <= CreamTolerance * CreamTolerance;
+                            if (cream && requireRgbClose)
+                            {
+                                // The UI panel is the exact colour #ECE5D8. Real
+                                // panel interiors sit essentially at zero RGB
+                                // distance; the 32-unit allowance tolerates mild
+                                // colour-management shifts while rejecting bright
+                                // beige fog that happens to share the same hue.
+                                double er = r - RefR8;
+                                double eg = g - RefG8;
+                                double eb = b - RefB8;
+                                cream = er * er + eg * eg + eb * eb <= CreamRgbTolerance * CreamRgbTolerance;
+                            }
                         }
                     }
                     if (!cream && includeNearWhite)

@@ -33,7 +33,7 @@ internal static class Program
             {
                 var store = new SettingsStore();
                 store.ResetToDefaults();
-                Console.WriteLine("计分权重与数字颜色已恢复默认：暴击率 2.0，暴击伤害 1.0，其余 0；区间 0–40 银白 / 40–50 金 / 50–60 橙金 / 60+ 炽红。");
+                Console.WriteLine("计分权重与数字颜色已恢复默认：暴击率 2.0、暴击伤害 1.0、充能 0.25、攻击% 0.5、元素精通 0.25、攻击(数值) 0.05（其余 0）；区间 0/35/40/45 银白/金/橙金/炽红；自动锁定/收藏保持关闭。");
                 return 0;
             }
             if (args.Any(a => a == "--game-probe"))

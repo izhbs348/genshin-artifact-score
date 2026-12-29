@@ -944,7 +944,7 @@ public sealed class MainForm : Form
                 ToPhysical(new RectangleF(274, 279, 320, 22)));
             UiTheme.DrawText(g, "也可以点击下方「演示模式」，先在参考截图上预览效果。", F(10.3f), UiTheme.TextDim,
                 ToPhysical(new RectangleF(274, 301, 320, 22)));
-            UiTheme.DrawText(g, "全部 10 项词条权重均可自由调节，默认仅双暴计分。", F(10.2f), UiTheme.TextDim,
+            UiTheme.DrawText(g, "全部 10 项词条权重均可自由调节，默认值见「计分规则」。", F(10.2f), UiTheme.TextDim,
                 ToPhysical(new RectangleF(274, 408, 320, 22)));
             return;
         }

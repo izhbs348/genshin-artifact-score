@@ -123,6 +123,18 @@ public sealed class AutoActionService : IDisposable
             AppLog.Info($"自动操作：跳过（当前设置不再满足阈值：{request.Model.Score.ScoreText} 分，{AutoActionPolicy.Describe(settings)}）");
             return;
         }
+        // v1.2.4 safety: only the inventory detail page has been validated
+        // end-to-end for automated clicks. If the inventory cream panel is not
+        // recognised and the parser falls back to the character layout, the
+        // character-page geometry would otherwise click arbitrary coordinates
+        // (observed with a bright mist background after switching accounts).
+        // Keep the feature disabled on unverified screens until that path has
+        // its own live validation.
+        if (request.Model.Mode != ArtifactScreenMode.Inventory)
+        {
+            AppLog.Info("自动操作：跳过（当前仅在背包圣遗物详情页执行；角色页自动操作尚未通过真机验证）");
+            return;
+        }
 
         string key = OverlayStabilizer.ContentKey(request.Model, settings);
         long now = Environment.TickCount64;

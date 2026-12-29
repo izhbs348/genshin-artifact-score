@@ -186,10 +186,20 @@ internal static class UnitTests
     {
         var stats = SampleArtifact.ReferenceStats();
         var score = Scoring.Compute(stats, ScoringDefaults.Weights);
-        Check("默认双暴评分 = 38.8", Math.Abs(score.RoundedTotal - 38.8) < 1e-9 && score.ScoreText == "38.8",
+        // v1.2.4 defaults: CR 2.0, CD 1.0, ER 0.25, ATK% 0.5, EM 0.25, flat ATK 0.05.
+        // Reference: 13.2 + 6.5×0.25 + 12.8×2 = 40.425 → 40.4.
+        Check("默认评分（含充能）= 40.4", Math.Abs(score.RoundedTotal - 40.4) < 1e-9 && score.ScoreText == "40.4",
             $"actual={score.ScoreText}");
-        Check("默认权重下非双暴词条不计分", !score.UsesNonCritWeights &&
-            score.Items.Where(i => i.Reading.Key is StatKey.EnergyRecharge or StatKey.HpPercent).All(i => i.Points == 0));
+        Check("默认权重：充能 0.25 / 攻击% 0.5 / 精通 0.25 / 攻击数值 0.05，生命% 仍为 0 且标记为非双暴",
+            Math.Abs(ScoringDefaults.Weights[StatKey.EnergyRecharge] - 0.25) < 1e-9 &&
+            Math.Abs(ScoringDefaults.Weights[StatKey.AtkPercent] - 0.5) < 1e-9 &&
+            Math.Abs(ScoringDefaults.Weights[StatKey.ElementalMastery] - 0.25) < 1e-9 &&
+            Math.Abs(ScoringDefaults.Weights[StatKey.AtkFlat] - 0.05) < 1e-9 &&
+            ScoringDefaults.Weights[StatKey.HpPercent] == 0 &&
+            score.UsesNonCritWeights &&
+            Math.Abs(score.Items.First(i => i.Reading.Key == StatKey.EnergyRecharge).Points - 1.625) < 1e-9 &&
+            score.Items.First(i => i.Reading.Key == StatKey.HpPercent).Points == 0,
+            $"ER={ScoringDefaults.Weights[StatKey.EnergyRecharge]} usesNonCrit={score.UsesNonCritWeights}");
     }
 
     private static void TestCustomAndFlatWeights()
@@ -254,7 +264,8 @@ internal static class UnitTests
         var hidden = OverlayVisual.FromScore(score, false);
         Check("关闭明细后显示综合评分 caption", hidden.Rows.Count == 0 && hidden.Caption == "综合评分");
         var defaultHidden = OverlayVisual.FromScore(Scoring.Compute(SampleArtifact.ReferenceStats(), ScoringDefaults.Weights), false);
-        Check("默认隐藏明细显示双暴评分 caption", defaultHidden.Caption == "双暴评分");
+        Check("默认隐藏明细显示综合评分 caption（默认含非双暴权重）", defaultHidden.Caption == "综合评分",
+            defaultHidden.Caption);
         var zero = AppSettings.CreateDefault().WeightMap;
         foreach (var key in zero.Keys.ToList()) zero[key] = 0;
         var zeroVisual = OverlayVisual.FromScore(Scoring.Compute(SampleArtifact.ReferenceStats(), zero), true, 4);
@@ -269,7 +280,12 @@ internal static class UnitTests
             new() { Key = StatKey.HpPercent, Label = "生命值", Value = 4.7, HasPercent = true },
             new() { Key = StatKey.EnergyRecharge, Label = "元素充能效率", Value = 11.0, HasPercent = true },
         };
-        var nonCritScore = Scoring.Compute(onlyNonCrit, ScoringDefaults.Weights);
+        var critOnly = AppSettings.CreateDefault().WeightMap;
+        critOnly[StatKey.AtkFlat] = 0;
+        critOnly[StatKey.AtkPercent] = 0;
+        critOnly[StatKey.EnergyRecharge] = 0;
+        critOnly[StatKey.ElementalMastery] = 0;
+        var nonCritScore = Scoring.Compute(onlyNonCrit, critOnly);
         var nonCritVisual = OverlayVisual.FromScore(nonCritScore, true, 4);
         Check("已设置权重但识别词条均不计分时不误报未设置权重",
             nonCritScore.HasPositiveWeight && nonCritScore.UsesNonCritWeights == false &&
@@ -278,10 +294,11 @@ internal static class UnitTests
         Check("全部权重为 0 时 HasPositiveWeight=false",
             !Scoring.Compute(SampleArtifact.ReferenceStats(), zero).HasPositiveWeight);
 
-        // v1.2.1 regression from the user's screenshot: 4-star-row artifact
+        // v1.2.1 regression from the user's screenshot: 4-stat artifact
         // (ATK 18 / HP% 4.7 / ER 11.0 / Crit DMG 28.0) lost its 4th row and
         // scored 0.0 with a wrong "未设置计分权重" caption. With all four rows
-        // parsed, default crit weights must yield 28.0 and a Crit DMG breakdown.
+        // parsed, the Crit DMG row still contributes 28.0 under v1.2.4 defaults;
+        // ER (11×0.25=2.75) and flat ATK (18×0.05=0.9) add 3.65 → 31.7.
         var userCase = new List<SubstatReading>
         {
             new() { Key = StatKey.AtkFlat, Label = "攻击力", Value = 18, HasPercent = false },
@@ -291,8 +308,8 @@ internal static class UnitTests
         };
         var userScore = Scoring.Compute(userCase, ScoringDefaults.Weights);
         var userVisual = OverlayVisual.FromScore(userScore, true, 4);
-        Check("用户截图同款四词条（补回暴伤28.0%）默认得分=28.0且显示暴伤明细",
-            userScore.ScoreText == "28.0" && userVisual.Rows.Count == 1 &&
+        Check("用户截图同款四词条（补回暴伤28.0%）新默认得分=31.7且暴伤仍为第一贡献",
+            userScore.ScoreText == "31.7" && userVisual.Rows.Count == 3 &&
             userVisual.Rows[0].FullLabel == "暴击伤害" && userVisual.Rows[0].PointsText == "28.0" &&
             string.IsNullOrEmpty(userVisual.Caption),
             $"score={userScore.ScoreText} rows={userVisual.Rows.Count} caption={userVisual.Caption}");
@@ -448,16 +465,23 @@ internal static class UnitTests
 
     private static void TestDetectorIgnoresBackground()
     {
-        // A bright in-game background at the right edge used to be classified
-        // as cream (190,177,161 is only ~0.018 from the reference cream) and
-        // merged with the detail panel, inflating its width from 655 to ~838 px.
-        // Both beige and near-white backgrounds must stay out of a normal cream
-        // panel's connected component.
+        // Bright in-game backgrounds used to be classified as cream and merge
+        // with the detail panel, inflating its width from 655 to ~838 px
+        // (v1.2.2: 190,177,161, ~0.018 from reference). v1.2.4 found a second
+        // failure mode after switching game accounts: a misty beige scene whose
+        // pixels are even closer in chroma (~0.004) but clearly darker than the
+        // panel. Without the absolute-RGB guard the 654×896 panel merged into a
+        // ~892×900 component (aspect 0.99 → rejected → false "no panel").
+        // All of these beige / near-white backgrounds must stay out of a normal
+        // cream panel's connected component.
         bool ok = true;
         string detail = "";
         foreach (var (name, bg) in new[]
         {
             ("beige", Color.FromArgb(190, 177, 161)),
+            ("mist-beige", Color.FromArgb(200, 193, 180)),
+            ("pale-beige", Color.FromArgb(211, 204, 196)),
+            ("pale-beige-2", Color.FromArgb(215, 208, 196)),
             ("near-white", Color.FromArgb(250, 249, 246)),
         })
         {
@@ -478,7 +502,7 @@ internal static class UnitTests
                 detail += $"{name}:{p} ";
             }
         }
-        Check("面板检测不被米色/近白背景粘连（宽度不会被撑大或被误拒绝）", ok, detail);
+        Check("面板检测不被米色/亮雾米色/近白背景粘连（宽度不会被撑大或被误拒绝）", ok, detail);
     }
 
     private static void TestRendererSizes()
@@ -875,18 +899,18 @@ internal static class UnitTests
     private static void TestScoreColors()
     {
         var defaults = AppSettings.CreateDefault();
-        Check("数字颜色：默认启用 4 档区间 (0/40/50/60)",
+        Check("数字颜色：默认启用 4 档区间 (0/35/40/45)",
             defaults.ColorScoreByRange && defaults.ScoreColorTiers.Count == 4 &&
-            defaults.ScoreColorTiers.Select(t => t.Min).SequenceEqual(new[] { 0.0, 40.0, 50.0, 60.0 }) &&
+            defaults.ScoreColorTiers.Select(t => t.Min).SequenceEqual(new[] { 0.0, 35.0, 40.0, 45.0 }) &&
             defaults.ScoreColorTiers.Select(t => t.Color).SequenceEqual(new[] { "#D8E2F0", "#F6C878", "#FF9A4F", "#FF6B62" }));
 
         string Resolve(double score, bool enabled = true, IReadOnlyList<ScoreColorTier>? tiers = null) =>
             ScoreColorPalette.ToHex(ScoreColorPalette.ResolveColor(score, enabled, tiers));
 
-        Check("数字颜色：0 / 39.9 → 银白，40.0 → 金，49.9 → 金",
-            Resolve(0) == "#D8E2F0" && Resolve(39.9) == "#D8E2F0" && Resolve(40.0) == "#F6C878" && Resolve(49.9) == "#F6C878");
-        Check("数字颜色：50.0 → 橙金，59.9 → 橙金，60.0 / 100 → 炽红",
-            Resolve(50.0) == "#FF9A4F" && Resolve(59.9) == "#FF9A4F" && Resolve(60.0) == "#FF6B62" && Resolve(100) == "#FF6B62");
+        Check("数字颜色：0 / 34.9 → 银白，35.0 → 金，39.9 → 金",
+            Resolve(0) == "#D8E2F0" && Resolve(34.9) == "#D8E2F0" && Resolve(35.0) == "#F6C878" && Resolve(39.9) == "#F6C878");
+        Check("数字颜色：40.0 → 橙金，44.9 → 橙金，45.0 / 100 → 炽红",
+            Resolve(40.0) == "#FF9A4F" && Resolve(44.9) == "#FF9A4F" && Resolve(45.0) == "#FF6B62" && Resolve(100) == "#FF6B62");
         Check("数字颜色：关闭区间变色时固定默认金色", Resolve(60, false) == "#F6C878" && Resolve(0, false) == "#F6C878");
 
         var custom = new List<ScoreColorTier>
@@ -909,11 +933,11 @@ internal static class UnitTests
             new ScoreColorTier { Min = 60, Color = "#778899" },
         });
         Check("数字颜色：损坏/乱序区间回退默认下限并修复颜色",
-            repaired.Select(t => t.Min).SequenceEqual(new[] { 0.0, 40.0, 50.0, 60.0 }) &&
+            repaired.Select(t => t.Min).SequenceEqual(new[] { 0.0, 35.0, 40.0, 45.0 }) &&
             repaired[0].Color == "#AABBCC" && repaired[1].Color == "#F6C878" &&
             repaired[2].Color == "#445566" && repaired[3].Color == "#778899");
         Check("数字颜色：缺失区间补全为 4 档默认值",
-            ScoreColorPalette.NormalizeTiers(null).Select(t => t.Min).SequenceEqual(new[] { 0.0, 40.0, 50.0, 60.0 }) &&
+            ScoreColorPalette.NormalizeTiers(null).Select(t => t.Min).SequenceEqual(new[] { 0.0, 35.0, 40.0, 45.0 }) &&
             ScoreColorPalette.NormalizeTiers(Array.Empty<ScoreColorTier>()).Count == 4);
 
         Check("数字颜色：十六进制颜色解析（# 可省略）",
@@ -993,9 +1017,15 @@ internal static class UnitTests
             string path = Path.Combine(dir, "settings.json");
             var store = new SettingsStore(path);
             var def = store.Current;
-            Check("新安装默认权重正确", Math.Abs(def.WeightMap[StatKey.CritRate] - 2.0) < 1e-9 &&
+            Check("新安装默认权重正确（双暴 + 充能/攻击%/精通/攻击数值）",
+                Math.Abs(def.WeightMap[StatKey.CritRate] - 2.0) < 1e-9 &&
                 Math.Abs(def.WeightMap[StatKey.CritDamage] - 1.0) < 1e-9 &&
-                def.WeightMap[StatKey.HpPercent] == 0);
+                Math.Abs(def.WeightMap[StatKey.EnergyRecharge] - 0.25) < 1e-9 &&
+                Math.Abs(def.WeightMap[StatKey.AtkPercent] - 0.5) < 1e-9 &&
+                Math.Abs(def.WeightMap[StatKey.ElementalMastery] - 0.25) < 1e-9 &&
+                Math.Abs(def.WeightMap[StatKey.AtkFlat] - 0.05) < 1e-9 &&
+                def.WeightMap[StatKey.HpPercent] == 0 &&
+                !def.AutoLockEnabled && !def.AutoFavoriteEnabled);
 
             def.Weights["CritRate"] = 3.0;
             def.Weights["HpPercent"] = 1.0;
@@ -1051,7 +1081,7 @@ internal static class UnitTests
             var legacy = new SettingsStore(path).Current;
             Check("旧版设置文件自动补默认数字颜色", legacy.Version >= 2 && legacy.ColorScoreByRange &&
                 legacy.ScoreColorTiers.Count == 4 &&
-                legacy.ScoreColorTiers.Select(t => t.Min).SequenceEqual(new[] { 0.0, 40.0, 50.0, 60.0 }));
+                legacy.ScoreColorTiers.Select(t => t.Min).SequenceEqual(new[] { 0.0, 35.0, 40.0, 45.0 }));
             Check("旧版设置文件自动补默认自动操作（关闭、两个阈值均为 40.0）",
                 legacy.Version >= 3 && !legacy.AutoLockEnabled && !legacy.AutoFavoriteEnabled &&
                 Math.Abs(legacy.AutoLockThreshold - 40.0) < 1e-9 &&
@@ -1089,7 +1119,7 @@ internal static class UnitTests
             Check("非法/缺失权重会被夹紧或补默认值", clamped.WeightMap[StatKey.CritRate] == 0 &&
                 clamped.WeightMap[StatKey.HpPercent] == 100 && clamped.WeightMap[StatKey.DefFlat] == 0);
             Check("非法数字颜色区间/颜色保存时会被修复", clamped.ScoreColorTiers.Count == 4 &&
-                clamped.ScoreColorTiers.Select(t => t.Min).SequenceEqual(new[] { 0.0, 40.0, 50.0, 60.0 }) &&
+                clamped.ScoreColorTiers.Select(t => t.Min).SequenceEqual(new[] { 0.0, 35.0, 40.0, 45.0 }) &&
                 clamped.ScoreColorTiers[0].Color == "#D8E2F0" &&
                 clamped.ScoreColorTiers[1].Color == "#123456" &&
                 clamped.ScoreColorTiers[3].Color == "#FF6B62");
