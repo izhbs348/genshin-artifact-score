@@ -21,6 +21,15 @@ public sealed class OcrReadResult
     public double Scale { get; init; }
 }
 
+/// <summary>How white character-screen glyphs are isolated from the scene.</summary>
+public enum WhiteTextMaskMode
+{
+    /// <summary>Red-channel high-pass: best on the classic blue/teal scene.</summary>
+    RedHighPass,
+    /// <summary>min(R,G,B) high-pass: robust on warm / golden / other bright scenes.</summary>
+    WhitenessHighPass,
+}
+
 /// <summary>
 /// Thin wrapper around the built-in Windows.Media.Ocr Chinese engine.
 /// No network access, model downloads or third-party OCR binaries are required.
@@ -83,8 +92,13 @@ public sealed class SubstatOcr : IDisposable
     /// right-hand text is white over a colourful scene, so whiteTextMask turns
     /// bright neutral glyphs into black-on-white before recognition.
     /// </summary>
-    public async Task<OcrReadResult> ReadRegionAsync(
+    public Task<OcrReadResult> ReadRegionAsync(
         Bitmap screenshot, Rectangle region, double scale, bool whiteTextMask, CancellationToken ct = default)
+        => ReadRegionAsync(screenshot, region, scale, whiteTextMask, WhiteTextMaskMode.RedHighPass, ct);
+
+    public async Task<OcrReadResult> ReadRegionAsync(
+        Bitmap screenshot, Rectangle region, double scale, bool whiteTextMask,
+        WhiteTextMaskMode maskMode, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         Rectangle roi = region;
@@ -102,40 +116,69 @@ public sealed class SubstatOcr : IDisposable
         }
 
         var prep = Stopwatch.StartNew();
-        using var big = new Bitmap(outW, outH, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(big))
-        {
-            g.CompositingMode = CompositingMode.SourceCopy;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.SmoothingMode = SmoothingMode.None;
-            g.DrawImage(screenshot, new Rectangle(0, 0, outW, outH), roi.X, roi.Y, roi.Width, roi.Height, GraphicsUnit.Pixel);
-        }
-
         int stride;
         byte[] pixels = new byte[outW * outH * 4];
-        BitmapData bd = big.LockBits(new Rectangle(0, 0, outW, outH), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        try
+        if (scale == 1.0 && outW == roi.Width && outH == roi.Height &&
+            screenshot.PixelFormat == PixelFormat.Format32bppArgb)
         {
-            stride = bd.Stride;
-            if (stride == outW * 4)
+            // 2560x1600 character page reads at 1.0x: copy the ROI straight
+            // from the captured bitmap instead of allocating an intermediate
+            // bitmap and going through GDI's DrawImage (saves several ms and
+            // avoids any resampling of the pixels OCR is about to binarize).
+            BitmapData src = screenshot.LockBits(roi, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
             {
-                Marshal.Copy(bd.Scan0, pixels, 0, pixels.Length);
+                stride = src.Stride;
+                if (stride == outW * 4)
+                {
+                    Marshal.Copy(src.Scan0, pixels, 0, pixels.Length);
+                }
+                else
+                {
+                    for (int y = 0; y < outH; y++)
+                        Marshal.Copy(src.Scan0 + y * stride, pixels, y * outW * 4, outW * 4);
+                }
             }
-            else
+            finally
             {
-                for (int y = 0; y < outH; y++)
-                    Marshal.Copy(bd.Scan0 + y * stride, pixels, y * outW * 4, outW * 4);
+                screenshot.UnlockBits(src);
             }
         }
-        finally
+        else
         {
-            big.UnlockBits(bd);
+            using var big = new Bitmap(outW, outH, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(big))
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.SmoothingMode = SmoothingMode.None;
+                g.DrawImage(screenshot, new Rectangle(0, 0, outW, outH), roi.X, roi.Y, roi.Width, roi.Height, GraphicsUnit.Pixel);
+            }
+
+            BitmapData bd = big.LockBits(new Rectangle(0, 0, outW, outH), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                stride = bd.Stride;
+                if (stride == outW * 4)
+                {
+                    Marshal.Copy(bd.Scan0, pixels, 0, pixels.Length);
+                }
+                else
+                {
+                    for (int y = 0; y < outH; y++)
+                        Marshal.Copy(bd.Scan0 + y * stride, pixels, y * outW * 4, outW * 4);
+                }
+            }
+            finally
+            {
+                big.UnlockBits(bd);
+            }
         }
 
         if (whiteTextMask)
         {
-            ApplyWhiteTextMask(pixels, outW, outH);
+            ApplyWhiteTextMask(pixels, outW, outH, maskMode);
         }
 
         // GDI's BitBlt leaves the alpha byte at 0; OCR expects opaque pixels.
@@ -206,33 +249,41 @@ public sealed class SubstatOcr : IDisposable
     }
 
     /// <summary>
-    /// Isolates white glyphs from the bright cyan background of the character
-    /// artifacts view using a red-channel high-pass filter (Gaussian blur 5 px,
-    /// difference > 16, R > 130). This was the most reliable variant in the
-    /// character-screen OCR experiments: it removes both the blue scene and the translucent
-    /// highlighted substat bars while preserving glyph strokes at 720p–4K.
+    /// Isolates white glyphs on the character artifacts view. The red-channel
+    /// high-pass works on the classic blue scene but breaks on the bright
+    /// golden "圣遗物推荐" backdrop, where R is already high everywhere and
+    /// glow edges corrupt the OCR text ("暴击伤害+19.4%0", "防御力+7：3%").
+    /// WhitenessHighPass uses min(R,G,B) instead: white glyphs are bright in
+    /// ALL channels while both blue and golden backgrounds keep a low minimum
+    /// channel. The caller picks the mode from the scene's mean R/B ratio.
+    /// Both modes share the same Gaussian high-pass, which suppresses flat
+    /// highlight bars and preserves glyph strokes at 720p-4K.
     /// </summary>
-    private static void ApplyWhiteTextMask(byte[] pixels, int width, int height)
+    private static void ApplyWhiteTextMask(byte[] pixels, int width, int height, WhiteTextMaskMode mode)
     {
         int n = width * height;
+        bool whiteness = mode == WhiteTextMaskMode.WhitenessHighPass;
+        float floor = whiteness ? 180f : 130f;
         float[] red = new float[n];
         for (int i = 0, p = 0; i < n; i++, p += 4)
-            red[i] = pixels[p + 2];
-
-        const float sigma = 5f;
-        const int radius = 15;
-        float[] kernel = new float[radius * 2 + 1];
-        double sum = 0;
-        for (int k = -radius; k <= radius; k++)
         {
-            double v = Math.Exp(-(k * k) / (2.0 * sigma * sigma));
-            kernel[k + radius] = (float)v;
-            sum += v;
+            byte b = pixels[p];
+            byte g = pixels[p + 1];
+            byte r = pixels[p + 2];
+            red[i] = whiteness ? Math.Min(r, Math.Min(g, b)) : r;
         }
-        for (int k = 0; k < kernel.Length; k++) kernel[k] /= (float)sum;
+
+        float[] kernel = Kernel;
+        const int radius = 15;
 
         float[] temp = new float[n];
-        for (int y = 0; y < height; y++)
+        // The Gaussian mask used to take ~30 ms of every 65 ms character-page
+        // frame on one thread. Each row/column is independent, so run both
+        // separable passes in parallel; the arithmetic (and therefore the
+        // exact mask pixels) is unchanged. Small recovery bands stay sequential
+        // to avoid scheduling overhead.
+        bool parallel = n >= 120_000;
+        void BlurRow(int y)
         {
             int row = y * width;
             for (int x = 0; x < width; x++)
@@ -247,8 +298,11 @@ public sealed class SubstatOcr : IDisposable
                 temp[row + x] = acc;
             }
         }
+        if (parallel) Parallel.For(0, height, BlurRow);
+        else for (int y = 0; y < height; y++) BlurRow(y);
+
         float[] blur = new float[n];
-        for (int y = 0; y < height; y++)
+        void BlurColumn(int y)
         {
             for (int x = 0; x < width; x++)
             {
@@ -262,13 +316,33 @@ public sealed class SubstatOcr : IDisposable
                 blur[y * width + x] = acc;
             }
         }
+        if (parallel) Parallel.For(0, height, BlurColumn);
+        else for (int y = 0; y < height; y++) BlurColumn(y);
         for (int i = 0, p = 0; i < n; i++, p += 4)
         {
-            bool glyph = red[i] > 130f && red[i] - blur[i] > 16f;
+            bool glyph = red[i] > floor && red[i] - blur[i] > 16f;
             byte v = glyph ? (byte)0 : (byte)255;
             pixels[p] = v;
             pixels[p + 1] = v;
             pixels[p + 2] = v;
         }
+    }
+
+    private static readonly float[] Kernel = BuildKernel();
+
+    private static float[] BuildKernel()
+    {
+        const float sigma = 5f;
+        const int radius = 15;
+        float[] kernel = new float[radius * 2 + 1];
+        double sum = 0;
+        for (int k = -radius; k <= radius; k++)
+        {
+            double v = Math.Exp(-(k * k) / (2.0 * sigma * sigma));
+            kernel[k + radius] = (float)v;
+            sum += v;
+        }
+        for (int k = 0; k < kernel.Length; k++) kernel[k] /= (float)sum;
+        return kernel;
     }
 }

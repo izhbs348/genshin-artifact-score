@@ -6,7 +6,7 @@ public static class AppPaths
 {
     public const string AppName = "GenshinArtifactScore";
     public const string DisplayName = "原神圣遗物评分助手";
-    public const string Version = "1.2.4";
+    public const string Version = "1.2.5";
     public const string InstanceMutexName = @"Local\GenshinArtifactScore.Main";
     public const string ActivateEventName = @"Local\GenshinArtifactScore.Activate";
 

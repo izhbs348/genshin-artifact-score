@@ -10,11 +10,13 @@ namespace ArtifactScore.Core;
 /// jump a whole row.
 ///
 /// Rules:
-///  * first appearance / after a hide requires 2 identical frames;
+///  * first appearance / after a hide requires 2 identical frames for a full
+///    4-row reading; a partial (<4 rows) reading requires 6;
 ///  * same content + same placement (within tolerance) is ignored;
-///  * a content change (artifact / screen / score) requires 3 identical frames
-///    (4 when a row appears to be missing), so a one-frame OCR miss never
-///    updates the score or moves the card;
+///  * a content change (artifact / screen / score) requires 2 identical frames;
+///    any partial (<4 rows) reading requires 6 frames, even across a slot
+///    change, so a transition/OCR miss never flashes a 2-3 row score or moves
+///    the card up/down by the missing rows;
 ///  * a pure placement shift with identical content requires 2 identical frames;
 ///  * a content change whose placement is within the jitter tolerance keeps the
 ///    previous placement (sticky card), so switching between artifacts with the
@@ -49,7 +51,13 @@ public sealed class OverlayStabilizer
     /// Observe one successful frame. Returns true (with the model to draw) only
     /// when the overlay should be emitted or updated.
     /// </summary>
-    public bool Observe(OverlayModel model, AppSettings settings, out OverlayModel? emit)
+    /// <param name="reemitUnchanged">
+    /// v1.2.5: set when the overlay was hidden by a short run of missed frames
+    /// but the stabilizer state was kept. If the next valid frame has the same
+    /// confirmed content as before the hide, show that stable card immediately
+    /// instead of waiting for two more frames.
+    /// </param>
+    public bool Observe(OverlayModel model, AppSettings settings, out OverlayModel? emit, bool reemitUnchanged = false)
     {
         emit = null;
         string key = ContentKey(model, settings);
@@ -59,6 +67,11 @@ public sealed class OverlayStabilizer
             // Same artifact, same score, same position (±jitter): keep the
             // already-visible badge exactly where it is.
             ClearCandidate();
+            if (reemitUnchanged)
+            {
+                emit = _last;
+                return true;
+            }
             return false;
         }
 
@@ -77,20 +90,21 @@ public sealed class OverlayStabilizer
                            model.ArtifactSlot != _last.ArtifactSlot;
 
         int required;
-        if (_last == null) required = InitialFrames;
+        if (_last == null) required = model.Stats.Count >= 4 ? InitialFrames : MissingRowFrames;
         else if (key != _lastKey)
         {
             // Flower→feather (different slot) is definitely a new artifact.
             // With a complete four-row reading, switch on the first frame; a
-            // 2/3-row reading still needs one confirmation frame.
-            if (slotChanged) required = model.Stats.Count >= 4 ? 1 : 2;
+            // partial reading needs the long confirmation window so a fast
+            // switch cannot flash a 2-3 row card.
+            if (slotChanged) required = model.Stats.Count >= 4 ? 1 : MissingRowFrames;
             else
             {
                 required = ContentFrames;
-                // A missing substat row inside the same artifact is the classic
-                // OCR glitch (highlight/animation can hide one row for several
-                // frames). Demand a long stable window before dropping a row.
-                if (model.Stats.Count < _last.Stats.Count) required = MissingRowFrames;
+                // A missing substat row (same artifact) or a still-animating
+                // new artifact is the classic OCR glitch. Never commit any
+                // partial reading until it has survived six frames.
+                if (model.Stats.Count < 4) required = MissingRowFrames;
             }
         }
         else required = PlacementFrames;

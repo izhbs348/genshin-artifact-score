@@ -24,6 +24,8 @@ public static class CharacterRowRecovery
         public required RectangleF Block { get; init; }
         public int Recovered { get; init; }
         public double OcrMs { get; init; }
+        public double PrepMs { get; init; }
+        public int OcrCalls { get; init; }
     }
 
     public static (float Above, float Below, float Pitch, float LineHeight) AdjacentRowTops(
@@ -41,10 +43,14 @@ public static class CharacterRowRecovery
 
     public static async Task<Result> RecoverAsync(
         Bitmap image, SubstatOcr ocr, IReadOnlyList<SubstatReading> seed,
-        Rectangle searchRegion, double scale, CancellationToken ct = default)
+        Rectangle searchRegion, double scale,
+        WhiteTextMaskMode maskMode = WhiteTextMaskMode.RedHighPass,
+        CancellationToken ct = default)
     {
         var stats = seed.OrderBy(s => s.Bounds.Top).ToList();
         double ocrMs = 0;
+        double prepMs = 0;
+        int ocrCalls = 0;
         int recovered = 0;
 
         while (stats.Count >= 2 && stats.Count < 4)
@@ -77,8 +83,10 @@ public static class CharacterRowRecovery
                 double[] bandScales = scale < 1.4 ? new[] { scale, 1.5 } : new[] { scale, 2.0 };
                 foreach (double bandScale in bandScales)
                 {
-                    var read = await ocr.ReadRegionAsync(image, band, bandScale, whiteTextMask: true, ct);
+                    var read = await ocr.ReadRegionAsync(image, band, bandScale, whiteTextMask: true, maskMode, ct);
                     ocrMs += read.OcrMs;
+                    prepMs += read.PrepMs;
+                    ocrCalls++;
                     if (Trace)
                     {
                         AppLog.Info($"[recovery] seed={stats.Count} pitch={pitch:0.0} lineH={lineH:0.0} " +
@@ -128,6 +136,8 @@ public static class CharacterRowRecovery
             Block = RectangleF.FromLTRB(left, top, right, bottom),
             Recovered = recovered,
             OcrMs = ocrMs,
+            PrepMs = prepMs,
+            OcrCalls = ocrCalls,
         };
     }
 }

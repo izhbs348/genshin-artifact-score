@@ -1,0 +1,174 @@
+PASS [unit] 归一化 + 10 种词条类型映射
+PASS [unit] 标准四词条解析
+PASS [unit] 三词条圣遗物同样有效
+PASS [unit] 标签错字会被拒绝（等待重试）
+PASS [unit] 损坏数值/越界值会被拒绝
+PASS [unit] 小数点丢失的 132% 不会被当作有效暴伤
+PASS [unit] 重复词条会被拒绝
+PASS [unit] 详情页 ROI 带入套装名时忽略尾部说明并保留 4 条词条
+PASS [unit] 尾部套装说明不会被误当作词条
+PASS [unit] 尾部宽容解析不会掩盖损坏/越界的词条行
+PASS [unit] 默认评分（含充能）= 40.4
+PASS [unit] 默认权重：充能 0.25 / 攻击% 0.5 / 精通 0.25 / 攻击数值 0.05，生命% 仍为 0 且标记为非双暴
+PASS [unit] 自定义四项权重 = 59.6
+PASS [unit] 非双暴权重会被标记
+PASS [unit] 数值词条（精通/攻击/生命/防御）可独立加权
+PASS [unit] 攻击/生命/防御百分比与数值分属不同权重
+PASS [unit] 窄卡片明细压缩为 3 行
+PASS [unit] 宽卡片完整显示 4 项贡献
+PASS [unit] 关闭明细后显示综合评分 caption
+PASS [unit] 默认隐藏明细显示综合评分 caption（默认含非双暴权重）
+PASS [unit] 全部权重为 0 时给出明确提示
+PASS [unit] 已设置权重但识别词条均不计分时不误报未设置权重
+PASS [unit] 全部权重为 0 时 HasPositiveWeight=false
+PASS [unit] 用户截图同款四词条（补回暴伤28.0%）新默认得分=31.7且暴伤仍为第一贡献
+PASS [unit] 不同纵横比下面板安全区布局不压字、不越界
+PASS [unit] 短详情面板 ROI 与高面板同底，仍完整覆盖第 4 行（y≈799–832）
+PASS [unit] 短详情面板卡片仍为 206×211，位置与高面板一致
+PASS [unit] 短详情面板卡片不压词条、不超出面板且仍位于词条右侧
+PASS [unit] 宽块解析：跳过 +20 与套装名，读全 4 条词条
+PASS [unit] 宽块解析：紫色横幅等前置说明被跳过且不影响 4 条词条
+PASS [unit] 宽块解析：出现第 5 条词条时拒绝而不是静默截断
+PASS [unit] 宽块解析：损坏的词条行仍整帧失败，不会被套装名提前收尾掩盖
+PASS [unit] 带紫色横幅的详情面板：评分卡按词条块锚定，仍为 206×211 且完整包住 4 行
+PASS [unit] 常规详情面板：卡片位置保持 2173,628 206×211
+PASS [unit] 宽块 ROI 从面板顶部附近开始并覆盖前 4 行与套装名，且不伸入 2 件套说明
+PASS [unit] 面板检测不被米色/亮雾米色/近白背景粘连（宽度不会被撑大或被误拒绝）
+PASS [unit] 自动操作默认关闭且两个阈值均为 40.0
+PASS [unit] 自动操作关闭时高分也不触发
+PASS [unit] 独立阈值：29.9 不触发任何操作；30.0 仅锁定达标；34.9 仅锁定达标；35.0 两者都达标
+PASS [unit] 独立阈值：30.0 分只点锁定、不点收藏；34.9 分也只点锁定
+PASS [unit] 独立阈值：35.0 分未锁未收藏 → 锁定与收藏各点一次
+PASS [unit] 独立阈值：42.8 分已锁定未收藏 → 只点收藏；已收藏未锁定 → 只点锁定
+PASS [unit] 独立阈值：42.8 分已锁定且已收藏 → 两个都不点
+PASS [unit] 仅开启自动收藏时不会去点锁定图标
+PASS [unit] 仅开启自动锁定时不会去点收藏图标，即使尚未收藏
+PASS [unit] 自动操作描述包含两个独立阈值
+PASS [unit] 图标检测（背包）：锁定激活/收藏未激活可区分，点击点位于两个按钮中心
+PASS [unit] 图标检测（背包）：已锁定且已收藏 → 两个状态都识别为激活（不会重复点击）
+PASS [unit] 图标检测（背包）：未锁定且未收藏 → 两个状态都识别为未激活
+PASS [unit] 图标检测（角色页）：按钮位置与真实参考帧校准误差 ≤6px 且两个激活状态可识别
+PASS [unit] 角色界面四词条白字蒙版解析
+PASS [unit] 角色界面参考圣遗物默认得分 = 44.2
+PASS [unit] 角色界面套装说明不会被误认为词条
+PASS [unit] 仅有说明文字时不会触发评分
+PASS [unit] 角色界面尾随噪点/前导粘字可恢复
+PASS [unit] 角色界面金色场景 OCR 噪点（%0 / 缺加号 / 冒号小数）可恢复 4 条
+PASS [unit] 角色界面评分卡位于词条右侧且不越界
+PASS [unit] 角色界面评分卡随分辨率保持右侧安全区
+PASS [unit] 角色页按 OCR 文字尺度匹配详情页填充布局卡片尺寸（155×158）
+PASS [unit] 四行词条块尺度估计 = 165
+PASS [unit] 角色页卡片位置不随充能等最长词条变化（同一 X）
+PASS [unit] 角色页识别圣遗物部位（空之杯）
+PASS [unit] 稳定性：首帧不发出
+PASS [unit] 稳定性：连续2帧后发出
+PASS [unit] 稳定性：1–5px OCR 抖动不重绘
+PASS [unit] 稳定性：单帧大位移被忽略
+PASS [unit] 稳定性：回到原位置仍保持原卡
+PASS [unit] 稳定性：大位移需连续2帧（第1帧）
+PASS [unit] 稳定性：大位移连续2帧后更新
+PASS [unit] 稳定性：单帧缺行不改变评分/位置
+PASS [unit] 稳定性：缺行恢复后保持原卡
+PASS [unit] 稳定性：缺行需连续6帧（1/6）
+PASS [unit] 稳定性：缺行需连续6帧（2/6）
+PASS [unit] 稳定性：缺行需连续6帧（3/6）
+PASS [unit] 稳定性：缺行需连续6帧（4/6）
+PASS [unit] 稳定性：缺行需连续6帧（5/6）
+PASS [unit] 稳定性：缺行持续6帧才接受
+PASS [unit] 稳定性：同部位换圣遗物需连续2帧（1/2）
+PASS [unit] 稳定性：同部位换圣遗物连续2帧后更新
+PASS [unit] 稳定性：权重变化改变内容键
+PASS [unit] 稳定性：Reset 后首帧不发出
+PASS [unit] 稳定性：Reset 后连续2帧重新发出
+PASS [unit] 稳定性：短暂隐藏后同内容单帧立即恢复显示
+PASS [unit] 稳定性：短暂隐藏后换部位且4行完整时首帧立即更新
+PASS [unit] 稳定性：花→羽毛首帧前初始化（1/2）
+PASS [unit] 稳定性：花→羽毛首帧前初始化（2/2）
+PASS [unit] 稳定性：换到不同部位且4行完整时首帧立即更新
+PASS [unit] 稳定性：换部位但仅3行时需连续6帧（前5帧不显示）
+PASS [unit] 稳定性：换部位但仅3行时第6帧才接受
+PASS [unit] 稳定性：首次出现仅3行时需连续6帧（前5帧不显示）
+PASS [unit] 稳定性：首次出现3行时第6帧才显示
+PASS [unit] 稳定性：同布局换圣遗物（位置差5px）需2帧确认（1/2）
+PASS [unit] 稳定性：同布局换圣遗物沿用上一位置，评分已更新且卡片不抖动
+PASS [unit] 稳定性：真实布局变化（+50px 紫色横幅）需2帧（1/2）
+PASS [unit] 稳定性：真实布局变化连续2帧后卡片跟随移动
+PASS [unit] 稳定性：偏7px/大2px的过渡帧需2帧确认（1/2）
+PASS [unit] 稳定性：偏7px/大2px的过渡帧不被粘住，下一件圣遗物会回正
+PASS [unit] 缺行恢复：由后三行推回第一行位置
+PASS [unit] 缺行恢复：由前三行推出第四行位置
+PASS [unit] 渲染器在 720p → 4K 的卡片尺寸下均可正常绘制
+PASS [unit] 数字颜色：默认启用 4 档区间 (0/35/40/45)
+PASS [unit] 数字颜色：0 / 34.9 → 银白，35.0 → 金，39.9 → 金
+PASS [unit] 数字颜色：40.0 → 橙金，44.9 → 橙金，45.0 / 100 → 炽红
+PASS [unit] 数字颜色：关闭区间变色时固定默认金色
+PASS [unit] 数字颜色：自定义区间与颜色生效
+PASS [unit] 数字颜色：损坏/乱序区间回退默认下限并修复颜色
+PASS [unit] 数字颜色：缺失区间补全为 4 档默认值
+PASS [unit] 数字颜色：十六进制颜色解析（# 可省略）
+PASS [unit] 数字颜色：区间文案
+PASS [unit] 数字颜色：基准色生成上亮下深渐变
+PASS [unit] 数字颜色：OverlayVisual 携带所选颜色
+PASS [unit] 数字颜色：渲染器按所选颜色绘制大数字（不改变其他卡片样式）
+PASS [unit] 自动最小化：游戏未启动/最小化/不在前台不触发
+PASS [unit] 自动最小化：从未前台 → 游戏前台时触发一次
+PASS [unit] 自动最小化：切回桌面后再进入游戏会再次触发
+PASS [unit] 自动最小化：Paused/OcrMissing/Error 不改变边缘状态、不误触发
+PASS [unit] 自动最小化：Reset 后恢复可触发状态
+PASS [unit] 自动最小化：演示模式状态忽略
+PASS [unit] 自动最小化：ScanStatus 重载正常工作
+PASS [unit] 新安装默认权重正确（双暴 + 充能/攻击%/精通/攻击数值）
+PASS [unit] 权重与明细开关能持久化并重新读取
+PASS [unit] 数字颜色区间/颜色能持久化并重新读取
+PASS [unit] 数字颜色配置 Clone 为深拷贝
+PASS [unit] 数字颜色启用开关能持久化
+PASS [unit] 自动锁定/收藏开关与独立阈值能持久化（阈值规范为 1 位小数 30.0 / 35.1）
+PASS [unit] 自动操作配置 Clone 为独立副本
+PASS [unit] 旧版设置文件自动补默认数字颜色
+PASS [unit] 旧版设置文件自动补默认自动操作（关闭、两个阈值均为 40.0）
+PASS [unit] v1.2.2 的 v2 设置升级后自动操作保持关闭、颜色与阈值保留
+PASS [unit] 非法/缺失权重会被夹紧或补默认值
+PASS [unit] 非法数字颜色区间/颜色保存时会被修复
+PASS [unit] 非法自动操作阈值保存时分别夹紧到 0–9999
+PASS [unit] 设置文件损坏时自动回退默认权重
+单元测试：133 通过 / 0 失败
+PASS reference-inventory 2559x1599 · 面板 1744,538 655x900 · OCR 38.6ms · 检测 86.0ms · 紧 ROI 760x448 @ 2.0x · 得分 40.4
+PASS reference-character 2559x1599 · 词条块 1965,471 290x165 · OCR 22.1ms · 检测 25.3ms · 角色界面 704x624 @ 1.0x 白字蒙版 · 得分 44.2
+PASS reference-character-warm 2560x1600 · 词条块 1960,467 265x167 · OCR 23.4ms · 检测 27.0ms · 角色界面 704x624 @ 1.0x 白字蒙版·白度 · 得分 45.8
+PASS inventory-full_1280x720_fill · 面板 873,230 327x450 · OCR 11.3ms · 检测 10.1ms · 紧 ROI 380x224 @ 2.0x · 得分 40.4
+PASS inventory-full_1280x720_fit · 面板 850,243 294x405 · OCR 10.8ms · 检测 10.6ms · 紧 ROI 340x202 @ 2.0x · 得分 40.4
+PASS inventory-full_1280x720_stretch · 面板 873,243 327x405 · OCR 12.3ms · 检测 10.9ms · 紧 ROI 380x234 @ 2.0x · 得分 40.4
+PASS inventory-full_1440x900_fit · 面板 982,303 368x507 · OCR 11.5ms · 检测 13.9ms · 紧 ROI 426x252 @ 2.0x · 得分 40.4
+PASS inventory-full_1600x900_fill · 面板 1091,287 409x563 · OCR 11.5ms · 检测 14.9ms · 紧 ROI 476x280 @ 2.0x · 得分 40.4
+PASS inventory-full_1600x900_fit · 面板 1062,303 368x507 · OCR 11.5ms · 检测 14.6ms · 紧 ROI 426x252 @ 2.0x · 得分 40.4
+PASS inventory-full_1600x900_stretch · 面板 1091,303 409x507 · OCR 14.9ms · 检测 14.4ms · 紧 ROI 476x290 @ 2.0x · 得分 40.4
+PASS inventory-full_1920x1080_fill · 面板 1309,344 491x676 · OCR 16.7ms · 检测 19.6ms · 紧 ROI 568x336 @ 2.0x · 得分 40.4
+PASS inventory-full_1920x1080_fit · 面板 1274,364 442x608 · OCR 12.8ms · 检测 19.5ms · 紧 ROI 512x302 @ 2.0x · 得分 40.4
+PASS inventory-full_1920x1080_stretch · 面板 1309,364 491x608 · OCR 14.1ms · 检测 18.2ms · 紧 ROI 568x350 @ 2.0x · 得分 40.4
+PASS inventory-full_1920x1200_fit · 面板 1309,404 491x676 · OCR 16.8ms · 检测 19.7ms · 紧 ROI 568x336 @ 2.0x · 得分 40.4
+PASS inventory-full_3840x2160_fill · 面板 2618,688 982x1351 · OCR 36.0ms · 检测 61.0ms · 紧 ROI 1140x672 @ 2.0x · 得分 40.4
+PASS inventory-full_3840x2160_fit · 面板 2548,728 884x1216 · OCR 18.8ms · 检测 55.5ms · 紧 ROI 1026x604 @ 2.0x · 得分 40.4
+PASS inventory-full_3840x2160_stretch · 面板 2618,727 982x1217 · OCR 22.7ms · 检测 57.3ms · 紧 ROI 1140x698 @ 2.0x · 得分 40.4
+PASS character-full_1280x720_fill · 词条块 983,195 145x83 · OCR 47.3ms · 检测 11.4ms · 角色界面 880x702 @ 2.5x 白字蒙版 · 得分 44.2
+PASS character-full_1280x720_fit · 词条块 948,212 131x75 · OCR 53.3ms · 检测 11.6ms · 角色界面 880x702 @ 2.5x 白字蒙版 · 得分 44.2
+PASS character-full_1440x900_fill · 词条块 1106,265 164x93 · OCR 47.8ms · 检测 13.6ms · 角色界面 792x702 @ 2.0x 白字蒙版 · 得分 44.2
+PASS character-full_1440x900_fit · 词条块 1106,265 164x93 · OCR 48.5ms · 检测 15.4ms · 角色界面 792x702 @ 2.0x 白字蒙版 · 得分 44.2
+PASS character-full_1600x1200_fit · 词条块 1228,394 182x104 · OCR 23.4ms · 检测 23.8ms · 角色界面 660x702 @ 1.5x 白字蒙版 · 得分 44.2
+PASS character-full_1600x900_fill · 词条块 1228,245 182x103 · OCR 24.7ms · 检测 14.0ms · 角色界面 660x526 @ 1.5x 白字蒙版 · 得分 44.2
+PASS character-full_1600x900_fit · 词条块 1186,265 164x93 · OCR 48.1ms · 检测 13.8ms · 角色界面 880x702 @ 2.0x 白字蒙版 · 得分 44.2
+PASS character-full_1920x1080_fill · 词条块 1474,293 218x125 · OCR 22.2ms · 检测 16.3ms · 角色界面 792x632 @ 1.5x 白字蒙版 · 得分 44.2
+PASS character-full_1920x1080_fit · 词条块 1423,318 197x112 · OCR 54.0ms · 检测 16.4ms · 角色界面 1056x842 @ 2.0x 白字蒙版 · 得分 44.2
+PASS character-full_1920x1200_fill · 词条块 1474,353 218x124 · OCR 25.0ms · 检测 21.1ms · 角色界面 792x702 @ 1.5x 白字蒙版 · 得分 44.2
+PASS character-full_1920x1200_fit · 词条块 1474,353 218x124 · OCR 26.0ms · 检测 17.5ms · 角色界面 792x702 @ 1.5x 白字蒙版 · 得分 44.2
+PASS character-full_2560x1080_fill · 词条块 1966,211 273x166 · OCR 52.2ms · 检测 17.5ms · 角色界面 1408x842 @ 2.0x 白字蒙版 · 得分 44.2
+PASS character-full_2560x1080_fit · 词条块 1743,318 197x112 · OCR 65.9ms · 检测 17.3ms · 角色界面(宽搜) 1376x712 @ 1.5x 白字蒙版 · 得分 44.2
+PASS character-full_3440x1440_fill · 词条块 2641,278 367x223 · OCR 21.5ms · 检测 28.4ms · 角色界面 946x561 @ 1.0x 白字蒙版 · 得分 44.2
+PASS character-full_3440x1440_fit · 词条块 2337,424 261x149 · OCR 41.5ms · 检测 26.5ms · 角色界面(宽搜) 1231x634 @ 1.0x 白字蒙版 · 得分 44.2
+PASS character-full_3840x2160_fill · 词条块 2948,587 436x248 · OCR 30.6ms · 检测 42.8ms · 角色界面 1056x843 @ 1.0x 白字蒙版 · 得分 44.2
+PASS character-full_3840x2160_fit · 词条块 2845,636 369x223 · OCR 29.7ms · 检测 42.8ms · 角色界面 1056x843 @ 1.0x 白字蒙版 · 得分 44.2
+PASS recovery-character-top-missing · 补回 1 行 · 词条 4 · 块 1965,471 290x165 · OCR 3.8ms
+PASS recovery-character-bottom-missing · 补回 1 行 · 词条 4 · 块 1965,471 290x165 · OCR 6.7ms
+PASS short-panel-829 · 短详情面板仍读全 4 条词条 · 面板高 827 · 得分 40.4 · 卡片 {X=2173,Y=629,Width=206,Height=211}
+PASS fast-path-character · 跳过面板扫描仍读全 4 条 · detect 0.0ms · OCR 调用 1 次 · 得分 44.2 · 卡片 {X=2321,Y=449,Width=206,Height=211}
+
+总计：171 通过 / 0 失败（含单元测试、34 个分辨率来源、2 项缺行恢复、1 项短面板回归与 1 项角色页快速路径）

@@ -699,6 +699,29 @@ internal static class UnitTests
             noisyParsed.Stats[0].Key == StatKey.CritDamage && noisyParsed.Stats[1].Key == StatKey.DefPercent,
             noisyParsed.Error);
 
+        // v1.2.5 golden "圣遗物推荐" OCR quirks: a stray trailing zero after
+        // '%', a dropped '+', and a colon used as the decimal separator all
+        // describe the same four visible substats.
+        var warmNoise = new[]
+        {
+            new OcrTextLine { Text = "+ 20", Bounds = new RectangleF(1965, 420, 80, 30) },
+            new OcrTextLine { Text = "。 生 命 值 + 4 · 1 ％", Bounds = new RectangleF(1965, 470, 300, 30) },
+            new OcrTextLine { Text = "· 暴 击 伤 害 + 19 · 4 ％ 0", Bounds = new RectangleF(1965, 515, 330, 30) },
+            new OcrTextLine { Text = "。 防 御 力 + 7 ： 3 ％", Bounds = new RectangleF(1965, 560, 300, 30) },
+            new OcrTextLine { Text = "· 暴 击 率 3 · 2 ％", Bounds = new RectangleF(1965, 605, 300, 30) },
+        };
+        var warmParsed = CharacterFrameParser.Parse(warmNoise);
+        Check("角色界面金色场景 OCR 噪点（%0 / 缺加号 / 冒号小数）可恢复 4 条",
+            warmParsed.Valid && warmParsed.Stats.Count == 4 &&
+            warmParsed.Stats.Select(s => s.Key).SequenceEqual(new[]
+            {
+                StatKey.HpPercent, StatKey.CritDamage, StatKey.DefPercent, StatKey.CritRate,
+            }) &&
+            Math.Abs(warmParsed.Stats[1].Value - 19.4) < 1e-6 &&
+            Math.Abs(warmParsed.Stats[2].Value - 7.3) < 1e-6 &&
+            Math.Abs(warmParsed.Stats[3].Value - 3.2) < 1e-6,
+            warmParsed.Error);
+
         var blockRef = new RectangleF(1965, 470, 300, 160);
         var p = OverlayLayout.ComputeCharacter(2559, 1599, blockRef, 165f);
         Check("角色界面评分卡位于词条右侧且不越界", p != null && p.Card.Left > blockRef.Right &&
@@ -815,6 +838,23 @@ internal static class UnitTests
         Check("稳定性：Reset 后首帧不发出", !st.Observe(model, settings, out _));
         Check("稳定性：Reset 后连续2帧重新发出", st.Observe(model, settings, out _));
 
+        // v1.2.5: a short miss run hides the overlay but keeps stabilizer state.
+        var stReemit = new OverlayStabilizer();
+        stReemit.Observe(model, settings, out _);
+        stReemit.Observe(model, settings, out _);
+        Check("稳定性：短暂隐藏后同内容单帧立即恢复显示",
+            stReemit.Observe(model, settings, out var reemit, reemitUnchanged: true) &&
+            reemit != null && reemit.Score.ScoreText == model.Score.ScoreText);
+
+        var stTransient = new OverlayStabilizer();
+        var transientFlower = StabilizerModel(4, 8.9, window, "生之花");
+        var transientFeather = StabilizerModel(4, 12.3, window, "死之羽");
+        stTransient.Observe(transientFlower, settings, out _);
+        stTransient.Observe(transientFlower, settings, out _);
+        Check("稳定性：短暂隐藏后换部位且4行完整时首帧立即更新",
+            stTransient.Observe(transientFeather, settings, out var instantFeather, reemitUnchanged: true) &&
+            instantFeather != null && instantFeather.ArtifactSlot == "死之羽");
+
         // Slot change (生之花 → 死之羽) is definitive: a complete 4-row reading
         // updates on the very first frame, a partial reading after 2 frames.
         var stSlot = new OverlayStabilizer();
@@ -828,8 +868,18 @@ internal static class UnitTests
         stSlot.Reset();
         stSlot.Observe(flower, settings, out _);
         stSlot.Observe(flower, settings, out _);
-        Check("稳定性：换部位但仅3行时需2帧（1/2）", !stSlot.Observe(featherPartial, settings, out _));
-        Check("稳定性：换部位但仅3行时需2帧（2/2）", stSlot.Observe(featherPartial, settings, out _));
+        bool partialBlocked = true;
+        for (int i = 0; i < 5; i++)
+            partialBlocked &= !stSlot.Observe(featherPartial, settings, out _);
+        Check("稳定性：换部位但仅3行时需连续6帧（前5帧不显示）", partialBlocked);
+        Check("稳定性：换部位但仅3行时第6帧才接受", stSlot.Observe(featherPartial, settings, out _));
+
+        var stPartialInit = new OverlayStabilizer();
+        bool initPartialBlocked = true;
+        for (int i = 0; i < 5; i++)
+            initPartialBlocked &= !stPartialInit.Observe(dropped, settings, out _);
+        Check("稳定性：首次出现仅3行时需连续6帧（前5帧不显示）", initPartialBlocked);
+        Check("稳定性：首次出现3行时第6帧才显示", stPartialInit.Observe(dropped, settings, out _));
 
         // v1.2.2: switching between artifacts with the same layout used to move
         // the card by the OCR's 3–5 px row-top noise. Same-layout changes now

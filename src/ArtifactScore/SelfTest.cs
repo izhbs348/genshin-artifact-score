@@ -25,10 +25,23 @@ public static class SelfTest
         "防御力+7.3%",
     }, 44.2);
 
+    // Real golden "圣遗物推荐" frame (UID redacted). Before v1.2.5 the
+    // red-channel mask read only 2 of these 4 visible rows ("暴击伤害+19.4%0"
+    // was rejected), which caused 4 extra recovery OCR calls and a 2-row
+    // card. The whiteness mask must read all four in a single OCR call.
+    private static readonly Expected WarmCharacterExpected = new(new[]
+    {
+        "生命值+4.1%",
+        "暴击伤害+19.4%",
+        "防御力+7.3%",
+        "暴击率+13.2%",
+    }, 45.8);
+
     public static async Task<int> RunAsync(string root, string? previewOut, string? characterPreviewOut, bool verbose)
     {
         string referencePath = Path.Combine(root, "samples", "reference-full.png");
         string characterReferencePath = Path.Combine(root, "samples", "reference-character.png");
+        string warmCharacterPath = Path.Combine(root, "samples", "reference-character-warm.png");
         string generatedDir = Path.Combine(root, "analysis", "ocr-lab", "images");
         string characterGeneratedDir = Path.Combine(root, "analysis", "char-tests");
         if (!File.Exists(referencePath))
@@ -51,6 +64,8 @@ public static class SelfTest
         cases.Add(("reference-inventory 2559x1599", referencePath, ReferenceExpected, ArtifactScreenMode.Inventory, true));
         if (File.Exists(characterReferencePath))
             cases.Add(("reference-character 2559x1599", characterReferencePath, CharacterExpected, ArtifactScreenMode.Character, true));
+        if (File.Exists(warmCharacterPath))
+            cases.Add(("reference-character-warm 2560x1600", warmCharacterPath, WarmCharacterExpected, ArtifactScreenMode.Character, false));
 
         if (Directory.Exists(generatedDir))
         {
@@ -237,8 +252,51 @@ public static class SelfTest
             shortPanelChecks = 1;
         }
 
+        // v1.2.5 live-loop fast path: after a character-page frame the monitor
+        // skips the full-screen cream panel scan and asks for the character
+        // parser directly. The hint must still produce the exact same 4 rows,
+        // score and card placement while making zero panel-detection calls.
+        int fastPathChecks = 0;
+        if (File.Exists(characterReferencePath))
+        {
+            try
+            {
+                using var fastImage = AnalysisPipeline.LoadAsArgb(characterReferencePath);
+                var baseline = await AnalysisPipeline.AnalyzeAsync(fastImage, ocr, weights);
+                var fast = await AnalysisPipeline.AnalyzeAsync(fastImage, ocr, weights, ArtifactScreenMode.Character);
+                fastPathChecks = 1;
+                bool ok = fast.Success && fast.Mode == ArtifactScreenMode.Character &&
+                          fast.DetectMs == 0 && fast.OcrCalls == 1 &&
+                          baseline.Success && fast.Score != null && fast.Placement != null &&
+                          fast.Score.Items.Count == 4 &&
+                          Math.Abs(fast.Score.RoundedTotal - baseline.Score!.RoundedTotal) < 0.0001 &&
+                          fast.Placement.Card == baseline.Placement!.Card &&
+                          Math.Abs(fast.SubstatBounds.X - baseline.SubstatBounds.X) < 0.01 &&
+                          Math.Abs(fast.SubstatBounds.Y - baseline.SubstatBounds.Y) < 0.01 &&
+                          Math.Abs(fast.SubstatBounds.Width - baseline.SubstatBounds.Width) < 0.01 &&
+                          Math.Abs(fast.SubstatBounds.Height - baseline.SubstatBounds.Height) < 0.01;
+                if (ok) passed++;
+                else
+                {
+                    failed++;
+                    failures.Add($"角色页快速路径：success={fast.Success}, detectMs={fast.DetectMs}, " +
+                                 $"ocrCalls={fast.OcrCalls}, score={fast.Score?.ScoreText}, " +
+                                 $"card={(fast.Placement == null ? "null" : fast.Placement.Card.ToString())}");
+                }
+                Console.WriteLine($"{(ok ? "PASS" : "FAIL")} fast-path-character · 跳过面板扫描仍读全 4 条 · " +
+                                  $"detect {fast.DetectMs:0.0}ms · OCR 调用 {fast.OcrCalls} 次 · " +
+                                  $"得分 {fast.Score?.ScoreText} · 卡片 {(fast.Placement == null ? "null" : fast.Placement.Card.ToString())}");
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                fastPathChecks = 1;
+                failures.Add("角色页快速路径异常：" + ex.Message);
+            }
+        }
+
         Console.WriteLine();
-        Console.WriteLine($"总计：{passed} 通过 / {failed} 失败（含单元测试、{cases.Count} 个分辨率来源、{recoveryChecks} 项缺行恢复与 {shortPanelChecks} 项短面板回归）");
+        Console.WriteLine($"总计：{passed} 通过 / {failed} 失败（含单元测试、{cases.Count} 个分辨率来源、{recoveryChecks} 项缺行恢复、{shortPanelChecks} 项短面板回归与 {fastPathChecks} 项角色页快速路径）");
         if (failed > 0)
         {
             Console.WriteLine("失败明细：");

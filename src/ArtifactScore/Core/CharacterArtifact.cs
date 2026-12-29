@@ -74,7 +74,11 @@ public sealed class CharacterFrameParseResult
 public static class CharacterFrameParser
 {
     private static readonly string[] SlotNames = { "生之花", "死之羽", "时之沙", "空之杯", "理之冠" };
-    private static readonly Regex TailRe = new(@"^\+[0-9]+(?:\.[0-9]+)?%?$", RegexOptions.Compiled);
+    // OCR sometimes drops the '+' ("暴击率 3.2%") or appends a stray zero
+    // after the percent sign on the golden "圣遗物推荐" scene
+    // ("暴击伤害+19.4%0"). Both still describe the same substat value; set
+    // prose ("暴击率提高40%") still fails because of the extra words.
+    private static readonly Regex TailRe = new(@"^\+?[0-9]+(?:\.[0-9]+)?(?:%0*)?$", RegexOptions.Compiled);
     private static readonly Regex LevelRe = new(@"^[+十中]?[0-9]{1,2}$", RegexOptions.Compiled);
 
     /// <summary>

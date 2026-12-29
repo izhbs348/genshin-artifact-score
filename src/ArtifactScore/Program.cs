@@ -629,6 +629,8 @@ internal static class Program
                 overlayWindow = result.Placement == null ? null : Rect(result.Placement.Window),
                 detectMs = Math.Round(result.DetectMs, 2),
                 ocrMs = Math.Round(result.OcrMs, 2),
+                prepMs = Math.Round(result.PrepMs, 2),
+                ocrCalls = result.OcrCalls,
                 totalMs = Math.Round(result.TotalMs, 2),
                 ocrInput = result.OcrInput,
                 score = result.Score?.ScoreText,

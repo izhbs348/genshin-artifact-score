@@ -25,6 +25,7 @@ public static class SubstatTextParser
 {
     private static readonly Regex WsRe = new(@"\s+", RegexOptions.Compiled);
     private static readonly Regex DecCommaRe = new(@"(?<=[0-9])[，,、](?=[0-9])", RegexOptions.Compiled);
+    private static readonly Regex DecColonRe = new(@"(?<=[0-9])[:：;；](?=[0-9])", RegexOptions.Compiled);
     private static readonly Regex ShiRe = new(@"(?<=[\u4e00-\u9fff])十(?=[0-9])", RegexOptions.Compiled);
     private static readonly Regex LeadNoiseRe = new(@"^[^\u4e00-\u9fffA-Za-z0-9]+", RegexOptions.Compiled);
     private static readonly Regex TrailingRe = new("[。.:：·•‧∙⋅・･,，、;；\\-—–_~“”\"'‘’()（）\\[\\]【】《》]+$", RegexOptions.Compiled);
@@ -39,6 +40,7 @@ public static class SubstatTextParser
              .Replace('⋅', '.').Replace('。', '.').Replace('・', '.').Replace('･', '.');
         s = WsRe.Replace(s, "");
         s = DecCommaRe.Replace(s, ".");
+        s = DecColonRe.Replace(s, ".");
         s = ShiRe.Replace(s, "+");
         s = LeadNoiseRe.Replace(s, "");
         s = TrailingRe.Replace(s, "");
